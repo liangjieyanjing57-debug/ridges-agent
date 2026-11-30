@@ -1,0 +1,52 @@
+name: ab-compare
+
+on:
+  workflow_dispatch:
+    inputs:
+      problems:
+        description: "comma-separated sample names"
+        default: "boltons__iterutils,natsort__natural-ordering,textdistance__string-distances,jmespath__query-language,tenacity__retry-strategies,python-slugify__slug-options"
+      repeats:
+        description: "runs per problem and arm"
+        default: "1"
+      arms:
+        description: "A = one model call, B = full agent; B alone measures the agent"
+        default: "B"
+      cap:
+        description: "stop before total model spend passes this many USD"
+        default: "2.0"
+
+permissions:
+  contents: read
+
+jobs:
+  ab:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install
+        run: |
+          python -m pip install -q requests
+          git clone -q --depth 1 https://github.com/ridgesai/ridges-bench.git "$RUNNER_TEMP/ridges-bench"
+          python local/setup_samples.py "$RUNNER_TEMP/ridges-bench/test-generation" "$RUNNER_TEMP/work"
+      - name: Run A/B
+        env:
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          RIDGES_MAX_COST_USD: "0.29"
+        run: |
+          test -n "$OPENROUTER_API_KEY" || { echo "OPENROUTER_API_KEY secret is missing"; exit 1; }
+          python local/ab_run.py --bench "$RUNNER_TEMP/ridges-bench/test-generation" --work "$RUNNER_TEMP/work" \
+            --problems "${{ inputs.problems }}" --repeats "${{ inputs.repeats }}" --cap "${{ inputs.cap }}" --arms "${{ inputs.arms }}" \
+            --out results.jsonl 2>&1 | tee run.log
+          grep -A40 "=== summary" run.log >> "$GITHUB_STEP_SUMMARY" || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ab-results
+          path: |
+            results.jsonl
+            run.log
