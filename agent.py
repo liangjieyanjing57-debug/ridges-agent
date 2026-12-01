@@ -145,6 +145,17 @@ class Model:
                     return None
             body = r.text[:300]
             log(f"status {r.status_code}: {body}")
+            if r.status_code == 402:
+                # OpenRouter refuses while the account's in-flight holds settle; that clears in seconds.
+                if "in_flight" in body.lower() and attempt < 3:
+                    try:
+                        wait = float(r.headers.get("Retry-After") or 5)
+                    except ValueError:
+                        wait = 5.0
+                    time.sleep(min(30.0, max(2.0, wait)))
+                    continue
+                self.blocked = True
+                return None
             if r.status_code == 429 and ("budget" in body.lower() or self.remaining() < min_budget):
                 self.blocked = True
                 return None
@@ -828,6 +839,18 @@ def mutation_sites(tree):
             for j, d in enumerate(node.args.defaults + node.args.kw_defaults):
                 if isinstance(d, ast.Constant) and d.value is not None:
                     sites.append((idx, "default", j, node.name))
+        if owner is None or owner in SKIP_FUNCS:
+            continue
+        # Kinds of change the hidden bugs also use: a dropped statement, an altered string,
+        # an inverted condition.
+        if isinstance(node, (ast.Assign, ast.AugAssign)) or (
+                isinstance(node, ast.AnnAssign) and node.value is not None) or (
+                isinstance(node, ast.Expr) and isinstance(node.value, ast.Call)):
+            sites.append((idx, "stmt", 0, owner))
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in docstrings:
+            sites.append((idx, "str", 0, owner))
+        elif isinstance(node, (ast.If, ast.IfExp)):
+            sites.append((idx, "cond", 0, owner))
     return sites
 
 
@@ -847,6 +870,12 @@ def apply_mutation(source, site):
             return _replace(tree, node, node.operand)
         elif kind == "boolconst":
             node.value = not node.value
+        elif kind == "stmt":
+            return _replace(tree, node, ast.Pass())
+        elif kind == "str":
+            node.value = "" if node.value else "x"
+        elif kind == "cond":
+            node.test = ast.UnaryOp(op=ast.Not(), operand=node.test)
         elif kind == "num":
             node.value = node.value + 1
         elif kind == "default":
@@ -943,18 +972,485 @@ def pick_mutants(task, limit):
         rng.shuffle(g)
     rng.shuffle(in_scope)
     rng.shuffle(rest)
+    # Alternate between functions named in scope and the internals they call: hidden bugs sit in both.
     picked = []
-    for groups in (in_scope, rest):  # everything in scope first, then the rest
-        while len(picked) < limit and any(groups):
-            for g in groups:
-                if g and len(picked) < limit:
-                    picked.append(g.pop())
+    groups = [g for pair in zip(in_scope, rest) for g in pair] + in_scope[len(rest):] + rest[len(in_scope):]
+    while len(picked) < limit and any(groups):
+        for g in groups:
+            if g and len(picked) < limit:
+                picked.append(g.pop())
     return picked
 
 
 def mutant_diff(original_rt, mutated, rel):
     d = difflib.unified_diff(original_rt.splitlines(), mutated.splitlines(), f"a/{rel}", f"b/{rel}", n=3, lineterm="")
     return "\n".join(list(d)[:40])
+
+
+# ---------------------------------------------------------------------------
+# Recorded-behaviour tests: the model chooses inputs, the current code supplies the expected results
+# ---------------------------------------------------------------------------
+
+RECORD_ROUNDS = 3        # rounds of probes aimed at undetected self-made changes
+MAX_PROBES = 2500        # recorded tests kept at most
+MAX_VALUE_CHARS = 2500   # longest recorded value written into a test
+RECORD_CHUNK = 250       # probes per recorder process
+
+ENCODER_SRC = r'''
+def _enc(x, _depth=0):
+    """Encode a result so that equality ignores incidental order and float noise."""
+    if _depth > 40:
+        raise TypeError("unsupported result type: too deep")
+    if x is None or isinstance(x, (bool, str)):
+        return x
+    if isinstance(x, int):
+        return int(x)
+    if isinstance(x, float):
+        if x != x:
+            return {"$f": "nan"}
+        if x in (float("inf"), float("-inf")):
+            return {"$f": "inf" if x > 0 else "-inf"}
+        return {"$f": float("%.10g" % x)}
+    if isinstance(x, complex):
+        return {"$c": [_enc(x.real, _depth + 1), _enc(x.imag, _depth + 1)]}
+    if isinstance(x, (bytes, bytearray)):
+        return {"$b": bytes(x).hex()}
+    if isinstance(x, list):
+        return [_enc(v, _depth + 1) for v in x]
+    if isinstance(x, tuple):
+        return {"$t": [_enc(v, _depth + 1) for v in x]}
+    if isinstance(x, (set, frozenset)):
+        return {"$s": sorted((_enc(v, _depth + 1) for v in x), key=repr)}
+    if isinstance(x, dict):
+        return {"$d": sorted(([_enc(k, _depth + 1), _enc(v, _depth + 1)] for k, v in x.items()), key=repr)}
+    if isinstance(x, range):
+        return {"$r": [x.start, x.stop, x.step]}
+    if hasattr(x, "__next__") and hasattr(x, "__iter__"):
+        out = []
+        for i, v in enumerate(x):
+            if i >= 2000:
+                break
+            out.append(_enc(v, _depth + 1))
+        return {"$i": out}
+    raise TypeError("unsupported result type: %s" % type(x).__name__)
+'''
+
+RECORDER_SRC = r'''
+import json, signal, sys
+spec_path, out_path = sys.argv[1], sys.argv[2]
+spec = json.load(open(spec_path))
+ns = {"__name__": "recorded_setup"}
+exec(compile(ENCODER, "<encoder>", "exec"), ns)
+try:
+    exec(compile(spec["setup"], "<setup>", "exec"), ns)
+except BaseException as exc:
+    json.dump({"setup_error": "%s: %s" % (type(exc).__name__, str(exc)[:400])}, open(out_path, "w"))
+    sys.exit(0)
+
+
+def _alarm(signum, frame):
+    raise TimeoutError("probe timeout")
+
+
+signal.signal(signal.SIGALRM, _alarm)
+records = []
+for expr in spec["probes"]:
+    rec = {"expr": expr}
+    try:
+        signal.alarm(2)
+        rec["value"] = ns["_enc"](eval(compile(expr, "<probe>", "eval"), ns))
+        rec["kind"] = "ok"
+    except TimeoutError:
+        rec["kind"] = "skip"
+    except BaseException as exc:
+        if isinstance(exc, (KeyboardInterrupt, SystemExit)) or "unsupported result type" in str(exc):
+            rec["kind"] = "skip"
+        else:
+            rec["kind"] = "raises"
+            rec["exc"] = type(exc).__name__
+            rec["exc_builtin"] = type(exc).__module__ == "builtins"
+    finally:
+        signal.alarm(0)
+    records.append(rec)
+json.dump({"records": records}, open(out_path, "w"))
+'''
+
+PROBE_FORBIDDEN = re.compile(
+    r"(?<![\w.])_[A-Za-z]|__\w+__|\bimport\b|\b(?:open|exec|eval|compile|repr|id|hash|globals|locals|vars|"
+    r"getattr|setattr|delattr|input|print|breakpoint)\s*\(|\b(?:os|sys|time|inspect|subprocess|socket|shutil|"
+    r"pathlib|tempfile|threading|random)\.")
+SETUP_FORBIDDEN = re.compile(
+    r"\b(?:open|exec|eval|compile|input|print|breakpoint)\s*\(|\bos\.(?:environ|system|remove|unlink|getcwd)|"
+    r"\bsys\.(?:argv|path|modules|exit)|\bsubprocess\b|\bsocket\b|\binspect\b|__file__|\btime\.sleep\(")
+PROBE_OWN_ERRORS = {"NameError", "UnboundLocalError", "SyntaxError", "ImportError", "ModuleNotFoundError"}
+PROBE_SAFE_CALLS = {"list", "dict", "tuple", "set", "frozenset", "range", "str", "int", "float", "bytes",
+                    "bytearray", "bool", "complex", "sorted", "reversed", "zip", "enumerate", "len", "chr",
+                    "ord", "max", "min", "sum", "abs", "round", "object"}
+
+
+def split_probe_text(text):
+    """Model output -> (setup source, [single-line expressions]); setup is None if there is no marker."""
+    text = (text or "").replace("\r\n", "\n")
+    text = re.sub(r"^```[a-zA-Z]*\s*$", "", text, flags=re.M)
+    lines = text.split("\n")
+    marker = None
+    for i, line in enumerate(lines):
+        if re.match(r"\s*#\s*probes\b", line, re.I):
+            marker = i
+            break
+    if marker is None:
+        return None, []
+    setup = "\n".join(lines[:marker]).strip("\n")
+    probes, seen = [], set()
+    for line in lines[marker + 1:]:
+        s = line.strip()
+        if not s or s.startswith("#") or s in seen or len(s) > 400:
+            continue
+        try:
+            ast.parse(s, mode="eval")
+        except SyntaxError:
+            continue
+        if PROBE_FORBIDDEN.search(s):
+            continue
+        seen.add(s)
+        probes.append(s)
+    return setup, probes
+
+
+def setup_problems(task, setup):
+    """Module level may hold imports, literal data and definitions only: no library work at import."""
+    try:
+        tree = ast.parse(setup)
+    except SyntaxError as exc:
+        return [f"setup does not parse: {exc}"]
+    problems = []
+    if SETUP_FORBIDDEN.search(setup):
+        problems.append("setup uses files, the environment, printing or sleeping")
+    for node in tree.body:
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            mod = getattr(node, "module", None) or ""
+            names = [a.name for a in node.names]
+            if any(part.startswith("_") for part in mod.split(".") if part) or any(
+                    n.split(".")[-1].startswith("_") or any(p.startswith("_") for p in n.split(".")) for n in names):
+                problems.append(f"line {node.lineno}: imports a private name")
+            continue
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            continue
+        if isinstance(node, (ast.Assign, ast.AnnAssign)):
+            for sub in ast.walk(node):
+                if isinstance(sub, ast.Call):
+                    fn = sub.func
+                    if not (isinstance(fn, ast.Name) and fn.id in PROBE_SAFE_CALLS):
+                        problems.append(f"line {node.lineno}: calls something at module level")
+                        break
+            continue
+        if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant):
+            continue
+        problems.append(f"line {getattr(node, 'lineno', 0)}: statement not allowed at module level")
+    return problems
+
+
+def _record_once(task, setup, probes, tag):
+    """Evaluate probes on the current code in fresh processes; returns records or {'setup_error': ...}."""
+    tmp = tempfile.mkdtemp(prefix=f"rrec_{tag}_")
+    try:
+        script = os.path.join(tmp, "recorder.py")
+        with open(script, "w", encoding="utf-8") as fh:
+            fh.write("ENCODER = %r\n" % ENCODER_SRC + RECORDER_SRC)
+        paths = [task.src_root] + [p for p in (os.environ.get("PYTHONPATH") or "").split(os.pathsep)
+                                   if p and p != task.src_root]
+        home = os.path.join(tmp, "home")
+        os.makedirs(home)
+        env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": home, "TMPDIR": home,
+               "PYTHONHASHSEED": "0", "PYTHONDONTWRITEBYTECODE": "1", "LANG": "C.UTF-8",
+               "PYTHONPATH": os.pathsep.join(paths)}
+        records = []
+        for start in range(0, len(probes), RECORD_CHUNK):
+            chunk = probes[start:start + RECORD_CHUNK]
+            spec = os.path.join(tmp, "spec.json")
+            out = os.path.join(tmp, "out.json")
+            with open(spec, "w", encoding="utf-8") as fh:
+                json.dump({"setup": setup, "probes": chunk}, fh)
+            if os.path.exists(out):
+                os.remove(out)
+            try:
+                subprocess.run([sys.executable, script, spec, out], cwd=home, env=env, timeout=90,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            except subprocess.TimeoutExpired:
+                records += [{"expr": e, "kind": "skip"} for e in chunk]
+                continue
+            try:
+                with open(out, encoding="utf-8") as fh:
+                    got = json.load(fh)
+            except Exception:
+                records += [{"expr": e, "kind": "skip"} for e in chunk]
+                continue
+            if "setup_error" in got:
+                return got
+            records += got["records"]
+        return {"records": records}
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def record_probes(task, setup, probes):
+    """Records seen identically in two independent runs, or {'setup_error': ...}."""
+    first = _record_once(task, setup, probes, "a")
+    if "setup_error" in first:
+        return first
+    second = _record_once(task, setup, probes, "b")
+    if "setup_error" in second:
+        return second
+    keep = []
+    for a, b in zip(first["records"], second["records"]):
+        if a["kind"] == "skip" or a != b:
+            continue
+        if a["kind"] == "raises" and a.get("exc") in PROBE_OWN_ERRORS:
+            continue  # a mistake in the probe itself, not behaviour of the library
+        if a["kind"] == "ok" and len(repr(a["value"])) > MAX_VALUE_CHARS:
+            continue
+        keep.append(a)
+    log(f"recorded probes: {len(keep)}/{len(probes)} kept "
+        f"({sum(1 for r in keep if r['kind'] == 'raises')} raise)")
+    return {"records": keep}
+
+
+def recorded_test_name(expr):
+    return "test_r_" + hashlib.sha1(expr.encode("utf-8")).hexdigest()[:12]
+
+
+def emit_recorded(setup, records, exc_classes):
+    """pytest files asserting the recorded outcomes; returns ({file: source}, {test name: expr})."""
+    hide = []
+    try:
+        for node in ast.parse(setup).body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and \
+                    node.name.lower().startswith("test"):
+                hide.append(node.name)
+    except SyntaxError:
+        pass
+    header = ("import pytest\n" + ENCODER_SRC + "\n\n" + setup.strip() + "\n\n" +
+              "".join(f"{n}.__test__ = False\n" for n in hide) + "\n")
+    files, names = {}, {}
+    per_file = 300
+    for start in range(0, len(records), per_file):
+        body = []
+        for rec in records[start:start + per_file]:
+            name = recorded_test_name(rec["expr"])
+            names[name] = rec["expr"]
+            if rec["kind"] == "ok":
+                body.append(f"def {name}():\n    assert _enc({rec['expr']}) == {rec['value']!r}\n")
+            else:
+                exc = rec["exc"] if (exc_classes and rec.get("exc_builtin")) else "Exception"
+                body.append(f"def {name}():\n    with pytest.raises({exc}):\n        _enc({rec['expr']})\n")
+        files["test_recorded_%02d.py" % (start // per_file + 1)] = header + "\n\n".join(body)
+    return files, names
+
+
+def _test_names(files):
+    out = set()
+    for body in files.values():
+        try:
+            tree = ast.parse(body)
+        except SyntaxError:
+            continue
+        for node in tree.body:
+            if isinstance(node, ast.FunctionDef) and node.name.startswith("test_r_"):
+                out.add(node.name)
+    return out
+
+
+def thin(records, limit, priority=0):
+    """Keep the first `priority` records and an even spread of the rest, `limit` in total."""
+    if len(records) <= limit:
+        return records
+    head, rest = records[:priority][:limit], records[priority:]
+    room = limit - len(head)
+    if room <= 0:
+        return head
+    return head + [rest[i * len(rest) // room] for i in range(room)]
+
+
+def install_recorded(task, suite, setup, records, exc_classes, priority=0):
+    """Turn records into tests, keep only what is stable, rewrite-proof and fast; returns kept exprs."""
+    records = thin(records, MAX_PROBES, priority)
+    while records:
+        files, names = emit_recorded(setup, records, exc_classes)
+        trial = Suite(task)
+        trial.files = files
+        stabilise(task, trial, None, allow_repair=False)
+        if not trial.files:
+            return None
+        res, _rc, dt = run_suite(task, trial)
+        if res is not None and dt > task.time_limit * 0.4 and len(records) > 200:
+            log(f"recorded suite takes {dt:.1f}s, trimming")
+            records = thin(records, int(len(records) * 0.6), priority)
+            continue
+        check_rewrites(task, trial)
+        if not trial.files:
+            return None
+        for n in [n for n in suite.files if n.startswith("test_recorded_")]:
+            del suite.files[n]
+        suite.files.update(trial.files)
+        kept = _test_names(trial.files)
+        return [names[n] for n in names if n in kept]
+    return None
+
+
+SYSTEM_PROBES = """You are a senior Python engineer preparing a characterization (golden master) regression suite.
+You do not write expected values. You write inputs: every probe expression you write is run against the current
+library, its exact result is recorded, and it becomes a test asserting that result. A test also records when a
+call raises. Your only job is to choose probes whose results pin down every documented behaviour in scope, so
+that any small change in behaviour changes at least one recorded result.
+
+Output format, exactly, as plain text:
+<setup: Python code with imports from the public API only, literal test data, and small helper functions>
+# probes
+<one Python expression per line>
+
+Setup rules: module level may contain only imports, literal data (lists, dicts, strings, numbers) and def/class
+statements. Never call the library at module level; call it inside helper functions or probes. Do not name helpers
+test_*.
+
+Probe rules:
+- Each probe is a single-line expression whose value is plain data: None, bool, int, float, str, bytes, list,
+  tuple, dict, set, or an iterator of these. When a call returns an object, project it to its documented
+  observable state in the probe or in a helper (list(obj), obj.attribute, len(obj), a tuple of several
+  attributes, the results of its public methods).
+- Never record anything the statement puts outside the contract (error message text, str() or repr() of errors
+  and objects, internals, timing, randomness, locale, paths and so on). Never use names that start with an
+  underscore, dunder attributes, repr, id, hash, getattr, open, print, imports, os, sys, time or random.
+- Stateful behaviour: write a helper in setup that performs the steps and returns a plain-data summary of what
+  happened (returned values, recorded calls, order of events, final state).
+- Deterministic and fast: no wall clock, no real sleeping, no network, no files, no unseeded randomness, nothing
+  that depends on hash order or memory addresses; every probe finishes in well under a second.
+- Density: for every function, class, method, argument, flag and option in scope, probe normal values, defaults,
+  every accepted form of each argument, boundaries (0, 1, -1, empty, a single element, exact thresholds and the
+  values just above and below them), unusual and invalid inputs, combinations of options and interactions
+  between features. Vary the data so that an off-by-one, a swapped comparison, a wrong default, a dropped flag,
+  a changed constant or string, or a skipped branch would change some recorded result.
+- Include special values wherever an argument accepts them: empty and whitespace-only strings, unicode and
+  combining characters, digits in other scripts, text such as 'nan', 'inf', '-0', '1e5' and '0x10', negative
+  zero, NaN and infinities, very large and very small numbers, None where it is accepted, nested and
+  duplicated items, and inputs given as lists, tuples, iterators and other accepted forms.
+- Write between 500 and 1200 probes. Many small, focused probes beat a few large ones."""
+
+
+def probe_prompt(task, context):
+    return [
+        {"role": "system", "content": SYSTEM_PROBES},
+        {"role": "user", "content": (
+            f"TASK STATEMENT:\n{task.statement}\n\n"
+            f"REPOSITORY MATERIAL:\n{context}\n\n"
+            "Write the probe file now (setup, then the line '# probes', then the probes).")},
+    ]
+
+
+def more_probes_prompt(task, setup, exprs, survivors):
+    sample = "\n".join(exprs[:: max(1, len(exprs) // 120)][:120])
+    changes = "\n\n".join(f"Change {i + 1}:\n```diff\n{d}\n```" for i, d in enumerate(survivors))
+    return [
+        {"role": "system", "content": SYSTEM_PROBES},
+        {"role": "user", "content": (
+            f"TASK STATEMENT:\n{task.statement}\n\n"
+            f"CURRENT SETUP:\n```python\n{setup}\n```\n\n"
+            f"SAMPLE OF CURRENT PROBES:\n{sample}\n\n"
+            "I made each small edit below to a scratch copy of the code, and every recorded result stayed the "
+            "same, so the probes do not yet observe that behaviour:\n\n"
+            f"{changes}\n\n"
+            "For each edit that changes observable behaviour within the scope of the statement, work out which "
+            "inputs make the edited line produce a different observable result, and write probes for them "
+            "(several per edit, varying the inputs). Skip edits in excluded areas. If you need new data or "
+            "helpers, put them before the '# probes' line; they are appended to the current setup, so do not "
+            "redefine existing names. Output only the additions in the same format.")},
+    ]
+
+
+def repair_setup_prompt(task, setup, complaint):
+    return [
+        {"role": "system", "content": SYSTEM_PROBES},
+        {"role": "user", "content": (
+            f"TASK STATEMENT:\n{task.statement}\n\n"
+            f"SETUP:\n```python\n{setup}\n```\n\n"
+            f"This setup cannot be used as it is: {complaint}\n\n"
+            "Return the corrected setup, then the line '# probes'. You may leave the probe list after it empty "
+            "to keep the probes you already wrote; if a probe used a name you had to change, list the corrected "
+            "probes after the marker instead.")},
+    ]
+
+
+def usable_setup(task, model, setup, probes):
+    """Check the setup and record the probes; one repair round if either fails. Returns (setup, probes, records)."""
+    for attempt in range(2):
+        problems = setup_problems(task, setup)
+        if not problems:
+            got = record_probes(task, setup, probes)
+            if "setup_error" not in got:
+                return setup, probes, got["records"]
+            complaint = "importing it fails with " + got["setup_error"]
+        else:
+            complaint = "; ".join(problems[:6])
+        log(f"probe setup problem: {complaint[:300]}")
+        if attempt or model.blocked or time_left() < 500:
+            break
+        fixed, more = split_probe_text(model.chat(repair_setup_prompt(task, setup, complaint), max_tokens=6000))
+        if fixed is None:
+            break
+        setup = fixed
+        if more:
+            probes = more + [p for p in probes if p not in more]
+    return setup, probes, None
+
+
+def characterize(task, model, context, suite):
+    """Add recorded-behaviour tests and grow them against undetected self-made changes."""
+    if not task.pkg_dir or time_left() < 500:
+        return False
+    exc_classes = bool(re.search(r"exception class(?:es)?\s+(?:are|is)\s+part of the contract",
+                                 task.statement, re.I))
+    setup, probes = split_probe_text(model.chat(probe_prompt(task, context), max_tokens=16000))
+    if setup is None or not probes:
+        log("probe file: missing or empty")
+        return False
+    setup, probes, records = usable_setup(task, model, setup, probes)
+    if not records:
+        return False
+    got = {"records": records}
+    kept = install_recorded(task, suite, setup, got["records"], exc_classes)
+    if not kept:
+        return False
+    log(f"recorded tests: {len(kept)}")
+    for round_no in range(RECORD_ROUNDS):
+        if time_left() < 420 or model.blocked or model.remaining() < 0.03:
+            break
+        survivors, _tried = find_survivors(task, suite, MAX_MUTANTS)
+        if not survivors:
+            break
+        add_setup, new = split_probe_text(model.chat(
+            more_probes_prompt(task, setup, kept, survivors[:MAX_SURVIVORS_SHOWN]), max_tokens=12000))
+        new = [e for e in new if e not in kept]
+        if add_setup is None or not new:
+            log(f"probe round {round_no}: nothing new")
+            continue
+        merged = setup + ("\n\n" + add_setup if add_setup.strip() else "")
+        if setup_problems(task, merged):
+            log(f"probe round {round_no}: setup additions rejected")
+            continue
+        # New probes go first so that the size cap never cuts the ones aimed at the undetected changes.
+        got = record_probes(task, merged, new + kept)
+        if "setup_error" in got:
+            log(f"probe round {round_no}: setup failed:", got["setup_error"])
+            continue
+        before = dict(suite.files)
+        new_set = set(new)
+        fresh = sum(1 for r in got["records"] if r["expr"] in new_set)
+        now = install_recorded(task, suite, merged, got["records"], exc_classes, priority=fresh)
+        if not now:
+            suite.files = before
+            continue
+        setup, kept = merged, now
+        log(f"probe round {round_no}: recorded tests now {len(kept)}")
+    return True
 
 
 # ---------------------------------------------------------------------------
@@ -1250,7 +1746,13 @@ def solve(statement):
     stabilise(task, suite, model)
     check_rewrites(task, suite)
 
-    for round_no in range(IMPROVE_ROUNDS):
+    # Main engine: tests whose expected values come from running the current code.
+    recorded = False
+    try:
+        recorded = characterize(task, model, context, suite)
+    except Exception:
+        log("recorded tests failed:", traceback.format_exc()[-1500:])
+    for round_no in range(0 if recorded else IMPROVE_ROUNDS):
         if time_left() < 400 or model.blocked or model.remaining() < 0.05:
             break
         survivors, _tried = find_survivors(task, suite, MAX_MUTANTS)
