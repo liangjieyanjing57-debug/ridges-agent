@@ -22,6 +22,7 @@ decision is made by running the tests.
 import ast
 import difflib
 import hashlib
+import io
 import json
 import os
 import random
@@ -31,6 +32,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import tokenize
 import traceback
 import xml.etree.ElementTree as ET
 
@@ -140,7 +142,9 @@ class Model:
                         tokens = (usage.get("prompt_tokens") or 0) + 4 * (usage.get("completion_tokens") or 0)
                         cost = tokens * 1e-6
                     self.spent += float(cost)
-                    log(f"model={model} cost={float(cost):.4f} spent={self.spent:.4f}")
+                    log(f"model={model} cost={float(cost):.4f} spent={self.spent:.4f} "
+                        f"tokens in/out={usage.get('prompt_tokens')}/{usage.get('completion_tokens')} "
+                        f"chars={len(content)}")
                     return content
                 except Exception as e:
                     log("bad response:", e)
@@ -1100,7 +1104,15 @@ for expr in spec["probes"]:
         else:
             rec["kind"] = "raises"
             rec["exc"] = type(exc).__name__
+            tb, last = exc.__traceback__, ""
+            while tb is not None:
+                last = tb.tb_frame.f_code.co_filename
+                tb = tb.tb_next
+            # "probe": raised by the probe expression itself (wrong attribute or signature, or an operation on
+            # a result); "setup": inside a setup helper; "library": inside the code under test.
+            rec["where"] = "probe" if last == "<probe>" else ("setup" if last == "<setup>" else "library")
             rec["exc_builtin"] = type(exc).__module__ == "builtins"
+            rec["exc_module"] = str(type(exc).__module__)
             try:
                 rec["msg"] = str(exc)[:160]
             except BaseException:
@@ -1111,15 +1123,43 @@ for expr in spec["probes"]:
 json.dump({"records": records}, open(out_path, "w"))
 '''
 
+# Builtins and modules count only when named directly: jmespath.compile() or obj.open() are library API.
+# Both patterns are matched against code_only(), so text inside string literals never counts.
 PROBE_FORBIDDEN = re.compile(
-    r"(?<![\w.])_[A-Za-z]|__\w+__|\bimport\b|\b(?:open|exec|eval|compile|repr|id|hash|globals|locals|vars|"
-    r"getattr|setattr|delattr|input|print|breakpoint)\s*\(|\b(?:os|sys|time|inspect|subprocess|socket|shutil|"
-    r"pathlib|tempfile|threading|random)\.")
+    r"(?<![\w.])_[A-Za-z]|\._[A-Za-z]|__\w+__|(?<![\w.])import\b|(?<![\w.])(?:open|exec|eval|compile|repr|id|"
+    r"hash|globals|locals|vars|getattr|setattr|delattr|input|print|breakpoint)\s*\(|(?<![\w.])(?:os|sys|time|"
+    r"inspect|subprocess|socket|shutil|pathlib|tempfile|threading|random)\.")
 SETUP_FORBIDDEN = re.compile(
-    r"\b(?:open|exec|eval|compile|input|print|breakpoint)\s*\(|\bos\.(?:environ|system|remove|unlink|getcwd)|"
-    r"\bsys\.(?:argv|path|modules|exit)|\bsubprocess\b|\bsocket\b|\binspect\b|__file__|\btime\.sleep\(|"
+    r"(?<![\w.])(?:open|exec|eval|compile|input|print|breakpoint|__import__)\s*\(|"
+    r"(?<![\w.])os\.(?:environ|system|remove|unlink|getcwd|popen)|(?<![\w.])sys\.(?:argv|path|modules|exit|std)|"
+    r"(?<![\w.])(?:subprocess|socket|inspect)\.|\bimport\s+(?:subprocess|socket|inspect)\b|"
+    r"\bfrom\s+(?:subprocess|socket|inspect)\s+import\b|__file__|(?<![\w.])time\.sleep\(|"
     r"\.__(?:self|dict|class|code|globals|wrapped|closure|defaults|kwdefaults|func|module|qualname|mro|bases|"
     r"subclasses)__")
+
+
+def code_only(src):
+    """The source with the text inside string literals blanked out (same length and line breaks)."""
+    try:
+        starts, pos = [0], 0
+        for line in src.split("\n"):
+            pos += len(line) + 1
+            starts.append(pos)
+        chars = list(src)
+        kinds = {tokenize.STRING, getattr(tokenize, "FSTRING_MIDDLE", -99)}
+        for tok in tokenize.generate_tokens(io.StringIO(src).readline):
+            if tok.type not in kinds:
+                continue
+            a = starts[tok.start[0] - 1] + tok.start[1]
+            b = starts[tok.end[0] - 1] + tok.end[1]
+            for i in range(a, min(b, len(chars))):
+                if chars[i] != "\n":
+                    chars[i] = " "
+            if tok.type == tokenize.STRING and b - a >= 2:
+                chars[a], chars[b - 1] = '"', '"'
+        return "".join(chars)
+    except Exception:
+        return src
 PROBE_OWN_ERRORS = {"NameError", "UnboundLocalError", "SyntaxError", "ImportError", "ModuleNotFoundError"}
 PROBE_SAFE_CALLS = {"list", "dict", "tuple", "set", "frozenset", "range", "str", "int", "float", "bytes",
                     "bytearray", "bool", "complex", "sorted", "reversed", "zip", "enumerate", "len", "chr",
@@ -1130,19 +1170,57 @@ PROBE_BLOCK_RE = re.compile(r"```[ \t]*([\w+-]*)[ \t]*\n(.*?)(?:```|\Z)", re.S)
 PROBE_MARKER_RE = re.compile(r"^\s*(?:#+|\*\*)?\s*probes\b\s*:?\s*(?:\*\*)?\s*$", re.I)
 
 
+def _parses_alone(s):
+    try:
+        ast.parse(s, mode="eval")
+        return True
+    except SyntaxError:
+        return False
+
+
+def _join_continued(lines, max_lines=30):
+    """Put an expression the model spread over several lines back on one line."""
+    out, i = [], 0
+    while i < len(lines):
+        line = lines[i]
+        s = line.strip()
+        opened = sum(s.count(c) for c in "([{") - sum(s.count(c) for c in ")]}")
+        if line[:1] in (" ", "\t") or not s or s.startswith("#") or opened <= 0 or _parses_alone(s):
+            out.append(line)
+            i += 1
+            continue
+        joined = None
+        for j in range(i + 1, min(len(lines), i + max_lines)):
+            try:
+                joined = ast.unparse(ast.parse("\n".join(lines[i:j + 1]).strip(), mode="eval").body)
+            except SyntaxError:
+                continue
+            out.append(joined)
+            i = j + 1
+            break
+        if joined is None:
+            out.append(line)
+            i += 1
+    return out
+
+
 def _probe_lines(lines):
+    """Probe expressions from reply lines, one per line, in canonical form (no comments, one line each)."""
     probes, seen = [], set()
-    for line in lines:
+    for line in _join_continued(list(lines)):
         if line[:1] in (" ", "\t"):
             continue  # indented: part of a definition, not a probe
         s = line.strip()
-        if not s or s.startswith("#") or s in seen or len(s) > 400:
+        if not s or s.startswith("#"):
             continue
         try:
             node = ast.parse(s, mode="eval").body
-        except SyntaxError:
+            s = ast.unparse(node)  # drops trailing comments, which would break the emitted test line
+        except (SyntaxError, ValueError, RecursionError):
             continue
-        if isinstance(node, ast.Constant) or PROBE_FORBIDDEN.search(s):
+        if s in seen or len(s) > 400 or "\n" in s:
+            continue
+        if isinstance(node, ast.Constant) or PROBE_FORBIDDEN.search(code_only(s)):
             continue
         seen.add(s)
         probes.append(s)
@@ -1237,8 +1315,10 @@ def setup_problems(task, setup):
     except SyntaxError as exc:
         return [f"setup does not parse: {exc}"]
     problems = []
-    if SETUP_FORBIDDEN.search(setup):
-        problems.append("setup uses files, the environment, printing or sleeping")
+    bad = SETUP_FORBIDDEN.search(code_only(setup))
+    if bad:
+        problems.append(f"setup uses {bad.group(0).strip()!r}, and files, the environment, printing, sleeping "
+                        "and introspection are not allowed")
     for node in tree.body:
         if isinstance(node, (ast.Import, ast.ImportFrom)):
             mod = getattr(node, "module", None) or ""
@@ -1319,7 +1399,8 @@ def record_probes(task, setup, probes):
         same = (a["kind"], a.get("value"), a.get("exc")) == (b["kind"], b.get("value"), b.get("exc"))
         if a["kind"] == "skip" or not same:
             continue
-        if a["kind"] == "raises" and a.get("exc") in PROBE_OWN_ERRORS:
+        if a["kind"] == "raises" and (a.get("exc") in PROBE_OWN_ERRORS or (
+                a.get("exc") == "AttributeError" and a.get("where") == "probe")):
             continue  # a mistake in the probe itself, not behaviour of the library
         if a["kind"] == "ok" and len(repr(a["value"])) > MAX_VALUE_CHARS:
             continue
@@ -1331,11 +1412,43 @@ def record_probes(task, setup, probes):
     log(f"recorded probes: {len(keep)}/{len(probes)} kept "
         f"({sum(1 for r in keep if r['kind'] == 'raises')} raise); raised by type: "
         f"{dict(sorted(by_type.items(), key=lambda kv: -kv[1])[:6])}")
+    for r in raised_records[:: max(1, len(raised_records) // 3)][:3]:
+        log(f"  e.g. {r['expr'][:90]} -> {r.get('exc')} in {r.get('where')}: {str(r.get('msg', ''))[:90]}")
     return {"records": keep, "raised": raised_records}
 
 
 def recorded_test_name(expr):
     return "test_r_" + hashlib.sha1(expr.encode("utf-8")).hexdigest()[:12]
+
+
+def exception_rule(statement):
+    """Which raised exception classes the statement makes part of the contract.
+
+    mode "all": every class; "module": classes defined in the named package; "named": the classes named in
+    backticks, plus (own=True) whatever the caller's own code raises; "none": only that a call raises."""
+    text = re.sub(r"\s+", " ", statement or "")
+    m = re.search(r"exception classes from `?([\w.]+)`? are part of the contract", text, re.I)
+    if m:
+        return {"mode": "module", "module": m.group(1).split(".")[0]}
+    m = re.search(r"exception classes: ([^;.]*?) are part of the contract", text, re.I)
+    if m and re.findall(r"`([A-Z]\w*)`", m.group(1)):
+        return {"mode": "named", "names": set(re.findall(r"`([A-Z]\w*)`", m.group(1))),
+                "own": bool(re.search(r"raised by the", m.group(1), re.I))}
+    if re.search(r"exception classes are part of the contract", text, re.I):
+        return {"mode": "all"}
+    return {"mode": "none"}
+
+
+def asserts_class(rec, rule):
+    rule = rule or {"mode": "none"}
+    mode = rule.get("mode")
+    if mode == "all":
+        return True
+    if mode == "module":
+        return not rec.get("exc_builtin") and str(rec.get("exc_module") or "").split(".")[0] == rule["module"]
+    if mode == "named":
+        return rec.get("exc") in rule["names"] or (rule.get("own") and rec.get("where") in ("setup", "probe"))
+    return False
 
 
 def emit_recorded(setup, records, exc_classes):
@@ -1359,9 +1472,11 @@ def emit_recorded(setup, records, exc_classes):
             names[name] = rec["expr"]
             if rec["kind"] == "ok":
                 body.append(f"def {name}():\n    assert _enc({rec['expr']}) == {rec['value']!r}\n")
+            elif asserts_class(rec, exc_classes):
+                body.append(f"def {name}():\n    with pytest.raises(Exception) as caught:\n        _enc({rec['expr']})\n"
+                            f"    assert type(caught.value).__name__ == {rec['exc']!r}\n")
             else:
-                exc = rec["exc"] if (exc_classes and rec.get("exc_builtin")) else "Exception"
-                body.append(f"def {name}():\n    with pytest.raises({exc}):\n        _enc({rec['expr']})\n")
+                body.append(f"def {name}():\n    with pytest.raises(Exception):\n        _enc({rec['expr']})\n")
         files["test_recorded_%02d.py" % (start // per_file + 1)] = header + "\n\n".join(body)
     return files, names
 
@@ -1577,7 +1692,8 @@ def generate_probes(task, model, context):
     reply = model.chat(probes_prompt(task, context, setup), max_tokens=14000)
     known = set(probes)
     probes += [p for p in _probe_lines(probe_text_of(reply).split("\n")) if p not in known]
-    log(f"probes reply: {len(reply or '')} chars, finish={model.last_finish}, probes={len(probes)}")
+    log(f"probes reply: {len(reply or '')} chars, finish={model.last_finish}, probes={len(probes)}; "
+        f"starts: {response_head(reply, 240)}")
     if len(probes) < PROBES_WANTED:
         log(f"few probes; reply starts: {response_head(reply, 400)}")
     if len(probes) < PROBES_WANTED and not model.blocked and time_left() > 600:
@@ -1648,7 +1764,9 @@ def repair_raising(task, model, setup, probes, got):
     raising = got.get("raised") or []
     if len(raising) < 20 or len(raising) < 0.4 * len(probes) or model.blocked or time_left() < 600:
         return setup, probes, got
-    sample = raising[:: max(1, len(raising) // 60)][:60]
+    own = [r for r in raising if r.get("where") in ("probe", "setup")]
+    pool = own if len(own) >= 20 else raising
+    sample = pool[:: max(1, len(pool) // 60)][:60]
     reply = model.chat(fix_probes_prompt(task, setup, sample), max_tokens=10000)
     add_setup, fixed = split_probe_text(reply)
     fixed = [e for e in fixed if e not in probes]
@@ -1697,8 +1815,8 @@ def characterize(task, model, context, suite):
     """Add recorded-behaviour tests and grow them against undetected self-made changes."""
     if not task.pkg_dir or time_left() < 500:
         return False
-    exc_classes = bool(re.search(r"exception class(?:es)?\s+(?:are|is)\s+part of the contract",
-                                 task.statement, re.I))
+    exc_classes = exception_rule(task.statement)
+    log(f"exception classes in the contract: {exc_classes}")
     setup, probes = generate_probes(task, model, context)
     if setup is None or not probes:
         return False
@@ -2033,7 +2151,9 @@ def solve(statement):
 
     suite.files = hygiene_filter(task, parse_files(model.chat(first_prompt(task, context), max_tokens=16000)))
     log(f"first suite: files={len(suite.files)} tests={suite.count_tests()}")
-    stabilise(task, suite, model)
+    # Failing hand-written tests are dropped rather than repaired: a repair call costs minutes and fixed
+    # only a few percent of them, and that time is worth more to the recorded tests below.
+    stabilise(task, suite, None, allow_repair=False)
     check_rewrites(task, suite)
 
     # Main engine: tests whose expected values come from running the current code.

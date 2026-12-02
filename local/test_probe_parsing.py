@@ -124,6 +124,73 @@ files = agent.parse_files(reply)
 check("truncated test file salvaged", "test_more.py" in files and "def test_a" in files["test_more.py"]
       and "test_b" not in files["test_more.py"], files)
 
+# 12. library methods that share a builtin's name are allowed; the builtins themselves are not
+class T2:
+    statement = "x"
+    pkg_dir = "/nonexistent"
+jm_setup = """import jmespath
+from jmespath import functions
+
+DATA = {"a": {"b": [1, 2, 3]}, "people": [{"name": "x", "age": 3}]}
+
+def compiled(expr, data):
+    parsed = jmespath.compile(expr)
+    return [parsed.expression, parsed.search(data)]
+
+class Custom(functions.Functions):
+    @functions.signature({'types': ['string']})
+    def _func_twice(self, s):
+        return s * 2
+"""
+problems = agent.setup_problems(T2(), jm_setup)
+check("jmespath.compile in a helper is allowed", not any("not allowed" in p for p in problems), problems)
+for bad_src, needle in [("def f():\n    print(1)\n", "print("), ("import os\ndef f():\n    return os.environ\n", "os.environ"),
+                        ("def f():\n    return open('x')\n", "open("), ("def f(x):\n    return x.__dict__\n", ".__dict__")]:
+    problems = agent.setup_problems(T2(), bad_src)
+    check(f"setup with {needle} is rejected and named", any(needle in p for p in problems), problems)
+check("print( inside a string is fine", not agent.setup_problems(T2(), 'WORDS = ["print(x)", "open(f)"]\n'))
+probe_cases = {
+    "jmespath.compile('a.b').search({'a': {'b': 1}})": True,
+    "jmespath.search('foo', {'foo': 'print(1)'})": True,
+    "natsorted(['import', 'b'])": True,
+    "obj._private": False,
+    "print(1)": False,
+    "eval('1')": False,
+    "os.getcwd()": False,
+    "x.__class__": False,
+    "lib.time.now": True,
+}
+for expr, allowed in probe_cases.items():
+    got = agent._probe_lines([expr]) == [expr]
+    check(f"probe {'kept' if allowed else 'dropped'}: {expr}", got == allowed, got)
+check("code_only blanks strings only", agent.code_only("f('print(x)') + g()") == 'f("' + " " * 8 + '") + g()',
+      repr(agent.code_only("f('print(x)') + g()")))
+
+# 13. multi-line probes are put back on one line; trailing comments are dropped
+reply = """```probes
+natsorted(['a10', 'a2'])
+natsorted(
+    ['x1', 'x10', 'x2'],
+    alg=ns.IGNORECASE,
+)
+humansorted(['B', 'a'])  # case-insensitive
+data = [
+  1, 2]
+f('(')
+natsort_keygen()('a5')
+```"""
+got = agent._probe_lines(agent.probe_text_of(reply).split("\n"))
+want = ["natsorted(['a10', 'a2'])", "natsorted(['x1', 'x10', 'x2'], alg=ns.IGNORECASE)", "humansorted(['B', 'a'])",
+        "f('(')", "natsort_keygen()('a5')"]
+check("multi-line probes joined, comments dropped", got == want, got)
+files, _ = agent.emit_recorded("import x", [dict(expr=p, kind="ok", value=1) for p in got], {"mode": "none"})
+try:
+    compile(list(files.values())[0], "<emitted>", "exec")
+    ok = True
+except SyntaxError as e:
+    ok = repr(e)
+check("emitted tests compile", ok is True, ok)
+
 print()
 print("\n".join(LOG[-12:]))
 print()
