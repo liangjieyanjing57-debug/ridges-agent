@@ -1923,6 +1923,7 @@ Probe rules:
   list) and record what it was asked to do. Never really wait.
 - Code that draws random numbers: seed the random module inside a helper right before the call, or record only
   properties that do not depend on the draw (for example that a value lies within its documented bounds).
+- To make a callable raise, write a small def helper that raises; never use exec, eval or compile.
 - Many small, focused probes beat a few large ones."""
 
 
