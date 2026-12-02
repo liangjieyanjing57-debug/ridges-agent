@@ -29,7 +29,7 @@ class ScriptedModel(agent.Model):
         user = messages[-1]["content"]
         if "Write the regression suite now" in user:
             kind, out = "first", ""
-        elif "Write the probe file now" in user:
+        elif "Write the two blocks now" in user or "Write the probe file now" in user:
             kind, out = "probes", self.probe_text
         elif "so the probes do not yet observe that behaviour" in user:
             kind = "more_probes"

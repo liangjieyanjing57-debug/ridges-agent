@@ -79,6 +79,7 @@ class Model:
         self.spent = 0.0
         self.blocked = False
         self.idx = 0
+        self.last_finish = None
         if PROXY:
             self.url = PROXY + "/api/v1/chat/completions"
         else:
@@ -132,6 +133,7 @@ class Model:
                 try:
                     j = r.json()
                     content = j["choices"][0]["message"].get("content") or ""
+                    self.last_finish = j["choices"][0].get("finish_reason")
                     usage = j.get("usage") or {}
                     cost = usage.get("cost")
                     if cost is None:
@@ -333,14 +335,29 @@ def build_context(task):
 # Suite files
 # ---------------------------------------------------------------------------
 
-FILE_RE = re.compile(r"###\s*FILE:\s*([\w./-]+)\s*\n```(?:python|py)?\s*\n(.*?)```", re.S)
+FILE_RE = re.compile(
+    r"(?:#{1,6}|\*\*)?[ \t]*FILE[ \t]*:?[ \t]*[`*]*([\w./-]+?\.py)[`*]*[ \t]*\n+```[ \t]*(?:python|py)?[ \t]*\n(.*?)```",
+    re.S | re.I)
+FENCE_RE = re.compile(r"```[ \t]*(?:python|py)[ \t]*\n(.*?)```", re.S)
+
+
+def response_head(text, n=500):
+    """First characters of a model reply for the run log, on one line."""
+    return (text or "")[:n].replace("\n", "\\n")
 
 
 def parse_files(text):
     out = {}
     if not text:
         return out
-    for name, body in FILE_RE.findall(text):
+    pairs = FILE_RE.findall(text)
+    if not pairs:
+        # No file headers: take each python block that defines tests as its own file.
+        pairs = [(f"test_generated_{i + 1}.py", body) for i, body in enumerate(FENCE_RE.findall(text))
+                 if re.search(r"^\s*(?:async\s+)?def\s+test", body, re.M)]
+        if not pairs:
+            log(f"no test files in reply ({len(text)} chars): {response_head(text)}")
+    for name, body in pairs:
         base = os.path.basename(name)
         if not base.endswith(".py"):
             base += ".py"
@@ -1069,6 +1086,10 @@ for expr in spec["probes"]:
             rec["kind"] = "raises"
             rec["exc"] = type(exc).__name__
             rec["exc_builtin"] = type(exc).__module__ == "builtins"
+            try:
+                rec["msg"] = str(exc)[:160]
+            except BaseException:
+                rec["msg"] = ""
     finally:
         signal.alarm(0)
     records.append(rec)
@@ -1088,33 +1109,87 @@ PROBE_SAFE_CALLS = {"list", "dict", "tuple", "set", "frozenset", "range", "str",
                     "ord", "max", "min", "sum", "abs", "round", "object"}
 
 
-def split_probe_text(text):
-    """Model output -> (setup source, [single-line expressions]); setup is None if there is no marker."""
-    text = (text or "").replace("\r\n", "\n")
-    text = re.sub(r"^```[a-zA-Z]*\s*$", "", text, flags=re.M)
-    lines = text.split("\n")
-    marker = None
-    for i, line in enumerate(lines):
-        if re.match(r"\s*#\s*probes\b", line, re.I):
-            marker = i
-            break
-    if marker is None:
-        return None, []
-    setup = "\n".join(lines[:marker]).strip("\n")
+PROBE_BLOCK_RE = re.compile(r"```[ \t]*([\w+-]*)[ \t]*\n(.*?)(?:```|\Z)", re.S)
+PROBE_MARKER_RE = re.compile(r"^\s*(?:#+|\*\*)?\s*probes\b\s*:?\s*(?:\*\*)?\s*$", re.I)
+
+
+def _probe_lines(lines):
     probes, seen = [], set()
-    for line in lines[marker + 1:]:
+    for line in lines:
+        if line[:1] in (" ", "\t"):
+            continue  # indented: part of a definition, not a probe
         s = line.strip()
         if not s or s.startswith("#") or s in seen or len(s) > 400:
             continue
         try:
-            ast.parse(s, mode="eval")
+            node = ast.parse(s, mode="eval").body
         except SyntaxError:
             continue
-        if PROBE_FORBIDDEN.search(s):
+        if isinstance(node, ast.Constant) or PROBE_FORBIDDEN.search(s):
             continue
         seen.add(s)
         probes.append(s)
-    return setup, probes
+    return probes
+
+
+def clean_setup(setup):
+    """Drop prose or placeholder lines before the code until the setup parses."""
+    lines = [l for l in setup.replace("\r\n", "\n").split("\n")
+             if not re.match(r"^\s*<[^>]*>\s*$", l) and not re.match(r"^\s*```", l)]
+    for start in range(0, min(len(lines), 40) + 1):
+        candidate = "\n".join(lines[start:]).strip("\n")
+        try:
+            ast.parse(candidate)
+            return candidate
+        except SyntaxError:
+            continue
+    return "\n".join(lines).strip("\n")
+
+
+def split_probe_text(text):
+    """Model output -> (setup source, [single-line expressions]); setup is None if nothing usable.
+
+    Preferred form: a ```python block (setup) followed by a ```probes block. Also accepted: a
+    'probes' marker line between setup and probes, or setup code followed directly by probe lines.
+    """
+    text = (text or "").replace("\r\n", "\n")
+    blocks = PROBE_BLOCK_RE.findall(text)
+    probe_blocks = [b for lang, b in blocks if lang.lower() in ("probes", "probe", "text", "txt", "plaintext")]
+    code_blocks = [b for lang, b in blocks if lang.lower() in ("python", "py", "")]
+    if probe_blocks:
+        setup = clean_setup(code_blocks[0]) if code_blocks else ""
+        return setup, _probe_lines("\n".join(probe_blocks).split("\n"))
+    # No probes block: strip the fences and look for a marker line.
+    plain = re.sub(r"^\s*```[\w+-]*\s*$", "", text, flags=re.M)
+    lines = plain.split("\n")
+    for i, line in enumerate(lines):
+        if PROBE_MARKER_RE.match(line):
+            return clean_setup("\n".join(lines[:i])), _probe_lines(lines[i + 1:])
+    # No marker: setup is valid Python up to the point where (nearly) every top-level line after it
+    # is a single expression.
+    def is_expr(s):
+        try:
+            return not isinstance(ast.parse(s, mode="eval").body, ast.Constant)
+        except SyntaxError:
+            return False
+
+    top = [(i, l.strip()) for i, l in enumerate(lines)
+           if l.strip() and l[:1] not in (" ", "\t") and not l.lstrip().startswith("#")]
+    for k, (i, s) in enumerate(top):
+        if not is_expr(s):
+            continue
+        rest = [t for _j, t in top[k:]]
+        if sum(1 for t in rest if is_expr(t)) < 0.8 * len(rest):
+            continue
+        head = clean_setup("\n".join(lines[:i]))
+        try:
+            ast.parse(head)
+        except SyntaxError:
+            continue
+        probes = _probe_lines(lines[i:])
+        if len(probes) >= 5:
+            return head, probes
+    return None, []
 
 
 def setup_problems(task, setup):
@@ -1203,16 +1278,22 @@ def record_probes(task, setup, probes):
         return second
     keep = []
     for a, b in zip(first["records"], second["records"]):
-        if a["kind"] == "skip" or a != b:
+        same = (a["kind"], a.get("value"), a.get("exc")) == (b["kind"], b.get("value"), b.get("exc"))
+        if a["kind"] == "skip" or not same:
             continue
         if a["kind"] == "raises" and a.get("exc") in PROBE_OWN_ERRORS:
             continue  # a mistake in the probe itself, not behaviour of the library
         if a["kind"] == "ok" and len(repr(a["value"])) > MAX_VALUE_CHARS:
             continue
         keep.append(a)
+    raised_records = [r for r in first["records"] if r["kind"] == "raises"]
+    by_type = {}
+    for r in raised_records:
+        by_type[r.get("exc")] = by_type.get(r.get("exc"), 0) + 1
     log(f"recorded probes: {len(keep)}/{len(probes)} kept "
-        f"({sum(1 for r in keep if r['kind'] == 'raises')} raise)")
-    return {"records": keep}
+        f"({sum(1 for r in keep if r['kind'] == 'raises')} raise); raised by type: "
+        f"{dict(sorted(by_type.items(), key=lambda kv: -kv[1])[:6])}")
+    return {"records": keep, "raised": raised_records}
 
 
 def recorded_test_name(expr):
@@ -1303,14 +1384,34 @@ library, its exact result is recorded, and it becomes a test asserting that resu
 call raises. Your only job is to choose probes whose results pin down every documented behaviour in scope, so
 that any small change in behaviour changes at least one recorded result.
 
-Output format, exactly, as plain text:
-<setup: Python code with imports from the public API only, literal test data, and small helper functions>
-# probes
-<one Python expression per line>
+Output format: exactly two fenced blocks and nothing else, like this miniature example for a made-up package:
+
+```python
+from textkit import slugify, Splitter
+
+WORDS = ["Hello World", "", "  a  b ", "Ünïcode"]
+
+def split_all(text, sep):
+    s = Splitter(sep=sep)
+    return [s.split(text), s.count, s.last]
+```
+
+```probes
+slugify("Hello World")
+slugify("")
+slugify("a--b", separator="_")
+[slugify(w) for w in WORDS]
+split_all("a,b,,c", ",")
+split_all("", ",")
+```
+
+The first block (```python) is the setup. The second block (```probes) holds the probes, one complete Python
+expression per line, with no comments, numbering or blank-line groups needed.
 
 Setup rules: module level may contain only imports, literal data (lists, dicts, strings, numbers) and def/class
 statements. Never call the library at module level; call it inside helper functions or probes. Do not name helpers
-test_*.
+test_*. Check every call against the signatures in the repository material: a probe that raises TypeError
+because of a wrong argument records nothing useful.
 
 Probe rules:
 - Each probe is a single-line expression whose value is plain data: None, bool, int, float, str, bytes, list,
@@ -1333,7 +1434,8 @@ Probe rules:
   combining characters, digits in other scripts, text such as 'nan', 'inf', '-0', '1e5' and '0x10', negative
   zero, NaN and infinities, very large and very small numbers, None where it is accepted, nested and
   duplicated items, and inputs given as lists, tuples, iterators and other accepted forms.
-- Write between 500 and 1200 probes. Many small, focused probes beat a few large ones."""
+- Write between 300 and 700 probes, so that the whole reply fits. Many small, focused probes beat a few large
+  ones."""
 
 
 def probe_prompt(task, context):
@@ -1342,7 +1444,7 @@ def probe_prompt(task, context):
         {"role": "user", "content": (
             f"TASK STATEMENT:\n{task.statement}\n\n"
             f"REPOSITORY MATERIAL:\n{context}\n\n"
-            "Write the probe file now (setup, then the line '# probes', then the probes).")},
+            "Write the two blocks now: the ```python setup block, then the ```probes block.")},
     ]
 
 
@@ -1360,9 +1462,10 @@ def more_probes_prompt(task, setup, exprs, survivors):
             f"{changes}\n\n"
             "For each edit that changes observable behaviour within the scope of the statement, work out which "
             "inputs make the edited line produce a different observable result, and write probes for them "
-            "(several per edit, varying the inputs). Skip edits in excluded areas. If you need new data or "
-            "helpers, put them before the '# probes' line; they are appended to the current setup, so do not "
-            "redefine existing names. Output only the additions in the same format.")},
+            "(several per edit, varying the inputs). Skip edits in excluded areas. Output only the additions, "
+            "in the same two-block format: a ```python block with any new data or helpers (it is appended to "
+            "the current setup, so do not redefine existing names; leave it empty if nothing is needed), then "
+            "a ```probes block with the new probes.")},
     ]
 
 
@@ -1373,28 +1476,72 @@ def repair_setup_prompt(task, setup, complaint):
             f"TASK STATEMENT:\n{task.statement}\n\n"
             f"SETUP:\n```python\n{setup}\n```\n\n"
             f"This setup cannot be used as it is: {complaint}\n\n"
-            "Return the corrected setup, then the line '# probes'. You may leave the probe list after it empty "
-            "to keep the probes you already wrote; if a probe used a name you had to change, list the corrected "
-            "probes after the marker instead.")},
+            "Return the corrected setup as a ```python block, then a ```probes block. Leave the probes block "
+            "empty to keep the probes you already wrote; if a probe used a name you had to change, put the "
+            "corrected probes in it instead.")},
     ]
 
 
+def fix_probes_prompt(task, setup, failing):
+    rows = "\n".join(f"{r['expr']}    -> {r.get('exc')}: {r.get('msg', '')}" for r in failing)
+    return [
+        {"role": "system", "content": SYSTEM_PROBES},
+        {"role": "user", "content": (
+            f"TASK STATEMENT:\n{task.statement}\n\n"
+            f"CURRENT SETUP:\n```python\n{setup}\n```\n\n"
+            "These probes raised on the current, correct code. Most look like mistakes in the probe (a wrong "
+            "argument, a name that does not exist, a wrong import), not deliberate invalid inputs:\n\n"
+            f"{rows}\n\n"
+            "Rewrite the ones that are mistakes so that they exercise the intended behaviour correctly; drop "
+            "deliberate invalid-input probes from your answer. Output the two blocks: a ```python block with "
+            "any new data or helpers (appended to the current setup, so do not redefine names; may be empty) "
+            "and a ```probes block with the corrected probes.")},
+    ]
+
+
+def repair_raising(task, model, setup, probes, got):
+    """One round of fixing probes that fail because they misuse the API. Returns (setup, probes, got)."""
+    raising = got.get("raised") or []
+    if len(raising) < 20 or len(raising) < 0.4 * len(probes) or model.blocked or time_left() < 600:
+        return setup, probes, got
+    sample = raising[:: max(1, len(raising) // 60)][:60]
+    reply = model.chat(fix_probes_prompt(task, setup, sample), max_tokens=10000)
+    add_setup, fixed = split_probe_text(reply)
+    fixed = [e for e in fixed if e not in probes]
+    if add_setup is None or not fixed:
+        log(f"probe fixes unusable: {response_head(reply, 300)}")
+        return setup, probes, got
+    merged = setup + ("\n\n" + add_setup if add_setup.strip() else "")
+    if setup_problems(task, merged):
+        merged = setup
+    again = record_probes(task, merged, fixed + probes)
+    if "setup_error" in again:
+        return setup, probes, got
+    log(f"probe fixes: {len(fixed)} rewritten probes added")
+    return merged, fixed + probes, again
+
+
 def usable_setup(task, model, setup, probes):
-    """Check the setup and record the probes; one repair round if either fails. Returns (setup, probes, records)."""
+    """Check the setup and record the probes; one repair round if either fails. Returns (setup, probes, got)."""
     for attempt in range(2):
         problems = setup_problems(task, setup)
         if not problems:
             got = record_probes(task, setup, probes)
             if "setup_error" not in got:
-                return setup, probes, got["records"]
+                return setup, probes, got
             complaint = "importing it fails with " + got["setup_error"]
         else:
             complaint = "; ".join(problems[:6])
         log(f"probe setup problem: {complaint[:300]}")
         if attempt or model.blocked or time_left() < 500:
             break
-        fixed, more = split_probe_text(model.chat(repair_setup_prompt(task, setup, complaint), max_tokens=6000))
+        reply = model.chat(repair_setup_prompt(task, setup, complaint), max_tokens=6000)
+        fixed, more = split_probe_text(reply)
         if fixed is None:
+            blocks = FENCE_RE.findall(reply or "")
+            fixed, more = (clean_setup(blocks[0]), []) if blocks else (None, [])
+        if fixed is None:
+            log(f"setup repair unusable: {response_head(reply)}")
             break
         setup = fixed
         if more:
@@ -1408,14 +1555,18 @@ def characterize(task, model, context, suite):
         return False
     exc_classes = bool(re.search(r"exception class(?:es)?\s+(?:are|is)\s+part of the contract",
                                  task.statement, re.I))
-    setup, probes = split_probe_text(model.chat(probe_prompt(task, context), max_tokens=16000))
+    reply = model.chat(probe_prompt(task, context), max_tokens=16000)
+    setup, probes = split_probe_text(reply)
+    log(f"probe reply: {len(reply or '')} chars, finish={model.last_finish}, "
+        f"setup_lines={len((setup or '').splitlines())}, probes={len(probes)}")
     if setup is None or not probes:
-        log("probe file: missing or empty")
+        log(f"probe file unusable; reply starts: {response_head(reply, 800)}")
+        log(f"reply ends: {response_head((reply or '')[-400:], 400)}")
         return False
-    setup, probes, records = usable_setup(task, model, setup, probes)
-    if not records:
+    setup, probes, got = usable_setup(task, model, setup, probes)
+    if not got or not got["records"]:
         return False
-    got = {"records": records}
+    setup, probes, got = repair_raising(task, model, setup, probes, got)
     kept = install_recorded(task, suite, setup, got["records"], exc_classes)
     if not kept:
         return False
@@ -1426,11 +1577,11 @@ def characterize(task, model, context, suite):
         survivors, _tried = find_survivors(task, suite, MAX_MUTANTS)
         if not survivors:
             break
-        add_setup, new = split_probe_text(model.chat(
-            more_probes_prompt(task, setup, kept, survivors[:MAX_SURVIVORS_SHOWN]), max_tokens=12000))
+        reply = model.chat(more_probes_prompt(task, setup, kept, survivors[:MAX_SURVIVORS_SHOWN]), max_tokens=12000)
+        add_setup, new = split_probe_text(reply)
         new = [e for e in new if e not in kept]
         if add_setup is None or not new:
-            log(f"probe round {round_no}: nothing new")
+            log(f"probe round {round_no}: nothing new; reply starts: {response_head(reply, 400)}")
             continue
         merged = setup + ("\n\n" + add_setup if add_setup.strip() else "")
         if setup_problems(task, merged):
