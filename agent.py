@@ -336,14 +336,28 @@ def build_context(task):
 # ---------------------------------------------------------------------------
 
 FILE_RE = re.compile(
-    r"(?:#{1,6}|\*\*)?[ \t]*FILE[ \t]*:?[ \t]*[`*]*([\w./-]+?\.py)[`*]*[ \t]*\n+```[ \t]*(?:python|py)?[ \t]*\n(.*?)```",
+    r"(?:#{1,6}|\*\*)?[ \t]*FILE[ \t]*:?[ \t]*[`*]*([\w./-]+?\.py)[`*]*[ \t]*\n+```[ \t]*(?:python|py)?[ \t]*\n"
+    r"(.*?)(?:```|\Z)",
     re.S | re.I)
-FENCE_RE = re.compile(r"```[ \t]*(?:python|py)[ \t]*\n(.*?)```", re.S)
+FENCE_RE = re.compile(r"```[ \t]*(?:python|py)[ \t]*\n(.*?)(?:```|\Z)", re.S)
 
 
 def response_head(text, n=500):
     """First characters of a model reply for the run log, on one line."""
     return (text or "")[:n].replace("\n", "\\n")
+
+
+def salvage_python(body, max_drop=400):
+    """A reply cut off by the token limit ends mid-statement; drop trailing lines until it parses."""
+    lines = (body or "").rstrip().split("\n")
+    for cut in range(0, min(len(lines), max_drop)):
+        candidate = "\n".join(lines[:len(lines) - cut])
+        try:
+            ast.parse(candidate)
+            return candidate
+        except SyntaxError:
+            continue
+    return None
 
 
 def parse_files(text):
@@ -363,12 +377,13 @@ def parse_files(text):
             base += ".py"
         if not (base.startswith("test_") or base.endswith("_test.py")):
             base = "test_" + base
-        try:
-            ast.parse(body)
-        except SyntaxError as e:
-            log(f"dropping {base}: syntax error {e}")
+        fixed = salvage_python(body)
+        if fixed is None:
+            log(f"dropping {base}: does not parse")
             continue
-        out[base] = body.rstrip() + "\n"
+        if fixed != body.rstrip():
+            log(f"{base}: trimmed an unfinished ending")
+        out[base] = fixed.rstrip() + "\n"
     return out
 
 
@@ -1102,7 +1117,9 @@ PROBE_FORBIDDEN = re.compile(
     r"pathlib|tempfile|threading|random)\.")
 SETUP_FORBIDDEN = re.compile(
     r"\b(?:open|exec|eval|compile|input|print|breakpoint)\s*\(|\bos\.(?:environ|system|remove|unlink|getcwd)|"
-    r"\bsys\.(?:argv|path|modules|exit)|\bsubprocess\b|\bsocket\b|\binspect\b|__file__|\btime\.sleep\(")
+    r"\bsys\.(?:argv|path|modules|exit)|\bsubprocess\b|\bsocket\b|\binspect\b|__file__|\btime\.sleep\(|"
+    r"\.__(?:self|dict|class|code|globals|wrapped|closure|defaults|kwdefaults|func|module|qualname|mro|bases|"
+    r"subclasses)__")
 PROBE_OWN_ERRORS = {"NameError", "UnboundLocalError", "SyntaxError", "ImportError", "ModuleNotFoundError"}
 PROBE_SAFE_CALLS = {"list", "dict", "tuple", "set", "frozenset", "range", "str", "int", "float", "bytes",
                     "bytearray", "bool", "complex", "sorted", "reversed", "zip", "enumerate", "len", "chr",
@@ -1132,18 +1149,39 @@ def _probe_lines(lines):
     return probes
 
 
+CODE_START_RE = re.compile(
+    r"^(?:import\s|from\s+[\w.]+\s+import\s|(?:async\s+)?def\s|class\s|@|[A-Za-z_]\w*\s*(?::[^=\n]+)?=(?!=))")
+
+
 def clean_setup(setup):
-    """Drop prose or placeholder lines before the code until the setup parses."""
+    """Drop prose or placeholder lines before the code until the setup parses.
+
+    Lines that look like code are never dropped, so a setup cut off at the end is returned whole (for
+    salvage_python) instead of being reduced to some tail that happens to parse."""
     lines = [l for l in setup.replace("\r\n", "\n").split("\n")
              if not re.match(r"^\s*<[^>]*>\s*$", l) and not re.match(r"^\s*```", l)]
     for start in range(0, min(len(lines), 40) + 1):
+        if start and CODE_START_RE.match(lines[start - 1]):
+            break
         candidate = "\n".join(lines[start:]).strip("\n")
+        if start and not candidate.strip():
+            break
         try:
             ast.parse(candidate)
             return candidate
         except SyntaxError:
             continue
     return "\n".join(lines).strip("\n")
+
+
+def setup_from_reply(reply):
+    """Setup source from a reply: the first python block, prose dropped, an unfinished ending trimmed."""
+    setup = clean_setup(first_python_block(reply))
+    try:
+        ast.parse(setup)
+        return setup
+    except SyntaxError:
+        return salvage_python(setup)
 
 
 def split_probe_text(text):
@@ -1384,7 +1422,8 @@ library, its exact result is recorded, and it becomes a test asserting that resu
 call raises. Your only job is to choose probes whose results pin down every documented behaviour in scope, so
 that any small change in behaviour changes at least one recorded result.
 
-Output format: exactly two fenced blocks and nothing else, like this miniature example for a made-up package:
+The work has two parts, a setup and the probes, each in its own fenced block. A miniature example of both for a
+made-up package:
 
 ```python
 from textkit import slugify, Splitter
@@ -1405,8 +1444,9 @@ split_all("a,b,,c", ",")
 split_all("", ",")
 ```
 
-The first block (```python) is the setup. The second block (```probes) holds the probes, one complete Python
-expression per line, with no comments, numbering or blank-line groups needed.
+The setup goes in a ```python block. The probes go in a ```probes block, one complete Python expression per line,
+with no comments or numbering. Each request says which block or blocks to write; write exactly those and nothing
+else.
 
 Setup rules: module level may contain only imports, literal data (lists, dicts, strings, numbers) and def/class
 statements. Never call the library at module level; call it inside helper functions or probes. Do not name helpers
@@ -1438,14 +1478,118 @@ Probe rules:
   ones."""
 
 
-def probe_prompt(task, context):
+def setup_prompt(task, context):
     return [
         {"role": "system", "content": SYSTEM_PROBES},
         {"role": "user", "content": (
             f"TASK STATEMENT:\n{task.statement}\n\n"
             f"REPOSITORY MATERIAL:\n{context}\n\n"
-            "Write the two blocks now: the ```python setup block, then the ```probes block.")},
+            "This is step 1 of 2. Write ONLY the setup, as one ```python block: the imports from the public API, "
+            "a few small literal data sets that cover normal, edge and special values, and at most 10 short "
+            "helper functions for multi-step or stateful scenarios. Keep it under 80 lines. Do not write one "
+            "helper per case and do not write any probes yet; the probes come in step 2 and will call the "
+            "library directly or through these helpers.")},
     ]
+
+
+def probes_prompt(task, context, setup):
+    return [
+        {"role": "system", "content": SYSTEM_PROBES},
+        {"role": "user", "content": (
+            f"TASK STATEMENT:\n{task.statement}\n\n"
+            f"REPOSITORY MATERIAL:\n{context}\n\n"
+            f"SETUP (step 1, fixed; every name below is available to the probes):\n```python\n{setup}\n```\n\n"
+            "This is step 2 of 2. Write ONLY the probes: between 300 and 700 single-line Python expressions, one "
+            "per line, inside one ```probes block, using the names imported or defined in the setup. Call the "
+            "library directly in most probes; use the helpers for multi-step behaviour. No other text.")},
+    ]
+
+
+def top_up_prompt(task, context, setup, probes):
+    listing = "\n".join(probes)
+    return [
+        {"role": "system", "content": SYSTEM_PROBES},
+        {"role": "user", "content": (
+            f"TASK STATEMENT:\n{task.statement}\n\n"
+            f"REPOSITORY MATERIAL:\n{context}\n\n"
+            f"SETUP (fixed; every name below is available to the probes):\n```python\n{setup}\n```\n\n"
+            f"PROBES SO FAR ({len(probes)}):\n```probes\n{listing}\n```\n\n"
+            "These are far too few. Write 300 to 500 MORE probes, different from the ones above, covering every "
+            "function, argument, option and edge case in scope that is not probed yet. Output only one ```probes "
+            "block.")},
+    ]
+
+
+SETUP_MAX_LINES = 160    # a longer setup is cut back to its leading statements before the probes are written
+PROBES_WANTED = 150      # fewer probes than this from the probe call triggers one top-up call
+PROBE_LANGS = ("probes", "probe", "text", "txt", "plaintext")
+
+
+def first_python_block(text):
+    blocks = FENCE_RE.findall(text or "")
+    return blocks[0] if blocks else (text or "")
+
+
+def probe_text_of(reply):
+    """The text that holds probes: ```probes blocks if any, else all fenced blocks, else the whole reply."""
+    blocks = PROBE_BLOCK_RE.findall(reply or "")
+    tagged = [b for lang, b in blocks if lang.lower() in PROBE_LANGS]
+    if tagged:
+        return "\n".join(tagged)
+    if blocks:
+        return "\n".join(b for _lang, b in blocks)
+    return reply or ""
+
+
+def cap_setup(setup, max_lines=SETUP_MAX_LINES):
+    """Keep the leading top-level statements of a setup that fit within max_lines."""
+    lines = setup.split("\n")
+    if len(lines) <= max_lines:
+        return setup
+    try:
+        body = ast.parse(setup).body
+    except SyntaxError:
+        return setup
+    end = 0
+    for node in body:
+        if node.end_lineno > max_lines:
+            break
+        end = node.end_lineno
+    return "\n".join(lines[:end]).rstrip() if end else setup
+
+
+def generate_probes(task, model, context):
+    """Two calls: a short setup, then the probes for it. Returns (setup, probes) or (None, [])."""
+    reply = model.chat(setup_prompt(task, context), max_tokens=6000)
+    setup = setup_from_reply(reply)
+    log(f"setup reply: {len(reply or '')} chars, finish={model.last_finish}, "
+        f"setup_lines={len((setup or '').splitlines())}")
+    if not setup or not setup.strip():
+        log(f"setup unusable; reply starts: {response_head(reply, 600)}")
+        return None, []
+    capped = cap_setup(setup)
+    if capped != setup:
+        log(f"setup cut from {len(setup.splitlines())} to {len(capped.splitlines())} lines")
+        setup = capped
+    # A model that ignores "setup only" may already have written probes; keep them.
+    early = [b for lang, b in PROBE_BLOCK_RE.findall(reply or "") if lang.lower() in PROBE_LANGS]
+    probes = _probe_lines("\n".join(early).split("\n")) if early else []
+    reply = model.chat(probes_prompt(task, context, setup), max_tokens=14000)
+    known = set(probes)
+    probes += [p for p in _probe_lines(probe_text_of(reply).split("\n")) if p not in known]
+    log(f"probes reply: {len(reply or '')} chars, finish={model.last_finish}, probes={len(probes)}")
+    if len(probes) < PROBES_WANTED:
+        log(f"few probes; reply starts: {response_head(reply, 400)}")
+    if len(probes) < PROBES_WANTED and not model.blocked and time_left() > 600:
+        reply = model.chat(top_up_prompt(task, context, setup, probes), max_tokens=14000)
+        known = set(probes)
+        extra = [p for p in _probe_lines(probe_text_of(reply).split("\n")) if p not in known]
+        log(f"top-up reply: {len(reply or '')} chars, finish={model.last_finish}, new probes={len(extra)}")
+        probes += extra
+    if not probes:
+        log(f"probes unusable; reply starts: {response_head(reply, 600)}")
+        return None, []
+    return setup, probes
 
 
 def more_probes_prompt(task, setup, exprs, survivors):
@@ -1555,13 +1699,8 @@ def characterize(task, model, context, suite):
         return False
     exc_classes = bool(re.search(r"exception class(?:es)?\s+(?:are|is)\s+part of the contract",
                                  task.statement, re.I))
-    reply = model.chat(probe_prompt(task, context), max_tokens=16000)
-    setup, probes = split_probe_text(reply)
-    log(f"probe reply: {len(reply or '')} chars, finish={model.last_finish}, "
-        f"setup_lines={len((setup or '').splitlines())}, probes={len(probes)}")
+    setup, probes = generate_probes(task, model, context)
     if setup is None or not probes:
-        log(f"probe file unusable; reply starts: {response_head(reply, 800)}")
-        log(f"reply ends: {response_head((reply or '')[-400:], 400)}")
         return False
     setup, probes, got = usable_setup(task, model, setup, probes)
     if not got or not got["records"]:

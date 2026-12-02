@@ -20,6 +20,7 @@ class ScriptedModel(agent.Model):
         super().__init__()
         self.probe_text = probe_text
         self.extra_text = extra_text
+        self.setup, self.probes = agent.split_probe_text(probe_text)
         self.calls = []
 
     def remaining(self):
@@ -29,8 +30,12 @@ class ScriptedModel(agent.Model):
         user = messages[-1]["content"]
         if "Write the regression suite now" in user:
             kind, out = "first", ""
-        elif "Write the two blocks now" in user or "Write the probe file now" in user:
-            kind, out = "probes", self.probe_text
+        elif "This is step 1 of 2" in user:
+            kind, out = "setup", f"```python\n{self.setup}\n```"
+        elif "This is step 2 of 2" in user:
+            kind, out = "probes", "```probes\n" + "\n".join(self.probes) + "\n```"
+        elif "These are far too few" in user:
+            kind, out = "top_up", ""
         elif "so the probes do not yet observe that behaviour" in user:
             kind = "more_probes"
             n = user.count("\nChange ")
