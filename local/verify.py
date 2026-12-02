@@ -61,7 +61,7 @@ def cell_counts(junit):
 
 
 def run_cell(work, pkg_src, imp, suite_dir, prefix):
-    shutil.rmtree(work, ignore_errors=True)
+    # A fresh directory per cell: files the suite wrote as nobody cannot be removed by a non-root caller.
     os.makedirs(os.path.join(work, "tmp"))
     os.makedirs(os.path.join(work, "out"))
     dest = os.path.join(work, "src", os.path.basename(pkg_src))
@@ -74,9 +74,10 @@ def run_cell(work, pkg_src, imp, suite_dir, prefix):
     if prefix:
         as_root(["chmod", "-R", "a+rX,go-w", os.path.join(work, "src"), os.path.join(work, "regression_tests")])
         as_root(["chown", "-R", "nobody", os.path.join(work, "tmp"), os.path.join(work, "out")])
-        as_root(["chmod", "755", work])
-        parent = os.path.dirname(work)
-        as_root(["chmod", "755", parent])
+        d = work
+        while len(d) > 1 and not os.path.samefile(d, tempfile.gettempdir()):  # nobody must reach the cell
+            as_root(["chmod", "o+rx", d])
+            d = os.path.dirname(d)
     py = sys.executable
     check = subprocess.run([py, "-c", f"import {imp}, sys; sys.exit(0 if {imp}.__file__.startswith({work + '/src/'!r}) else 7)"],
                            env={"PATH": os.environ["PATH"], "PYTHONPATH": os.path.join(work, "src")}, cwd=work,
@@ -139,7 +140,8 @@ def main(task_dir, app_dir, patch):
                 if os.path.exists(cand):
                     pkg = cand
                     break
-            rc, counts = run_cell(os.path.join(tmp, "work"), pkg, imp, os.path.join(base, "regression_tests"), prefix)
+            rc, counts = run_cell(os.path.join(tmp, "cells", state, "work"), pkg, imp,
+                                  os.path.join(base, "regression_tests"), prefix)
             detail[state] = (rc, counts[:3] if counts else None)
             if state == "pristine":
                 base_counts = counts
