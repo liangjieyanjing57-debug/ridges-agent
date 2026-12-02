@@ -26,9 +26,25 @@ class ScriptedModel(agent.Model):
     def remaining(self):
         return 1.0
 
+    AREAS = 4
+
+    def chat2(self, messages, max_tokens=14000, min_budget=0.02):
+        return self.chat(messages, max_tokens, min_budget), "stop"
+
     def chat(self, messages, max_tokens=14000, min_budget=0.02):
         user = messages[-1]["content"]
-        if "Write the regression suite now" in user:
+        if "split the behaviour in scope into" in user:
+            kind = "areas"
+            out = "\n".join(f"AREA: part {i + 1} | names | behaviours" for i in range(self.AREAS))
+        elif "Write the probes for this area only" in user:
+            kind = "area_probes"
+            i = int(user.split("Write the probes for this area only:\n")[1].split("part ")[1].split(" ")[0]) - 1
+            chunk = self.probes[i::self.AREAS]
+            # Reply in the messy shapes seen from the real model: blocks closed early, text between blocks.
+            half = len(chunk) // 2
+            out = ("```probes\n" + "\n".join(chunk[:half]) + "\n```\nMore probes:\n```python\n"
+                   + "\n".join(chunk[half:]) + "\n```")
+        elif "Write the regression suite now" in user:
             kind, out = "first", ""
         elif "This is step 1 of 2" in user:
             kind, out = "setup", f"```python\n{self.setup}\n```"

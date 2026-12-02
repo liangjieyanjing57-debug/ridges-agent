@@ -26,8 +26,9 @@ class Task:
 
 
 class FakeModel:
-    def __init__(self, replies):
+    def __init__(self, replies, area_replies=None):
         self.replies = list(replies)
+        self.area_replies = area_replies or {}
         self.blocked = False
         self.last_finish = "stop"
         self.prompts = []
@@ -35,6 +36,11 @@ class FakeModel:
     def chat(self, messages, max_tokens=14000, min_budget=0.02):
         self.prompts.append(messages[-1]["content"])
         return self.replies.pop(0) if self.replies else ""
+
+    def chat2(self, messages, max_tokens=14000, min_budget=0.02):
+        user = messages[-1]["content"]
+        area = user.split("Write the probes for this area only:\n")[1].split("\n")[0]
+        return self.area_replies.get(area.split(" |")[0], ""), "stop"
 
 
 def setup_of(reply):
@@ -86,26 +92,45 @@ for name, reply in shapes.items():
     got = agent._probe_lines(agent.probe_text_of(reply).split("\n"))
     check(f"probe reply: {name}", got == probe_lines, repr(got))
 
-# 7. full two-step flow: setup, then probes; no top-up when there are enough probes
+# 7. area plan unusable -> single probe call; no top-up when there are enough probes
 many = [f"slugify('w{i}')" for i in range(200)]
-m = FakeModel(["```python\nfrom textkit import slugify\n```", "```probes\n" + "\n".join(many) + "\n```"])
+m = FakeModel(["```python\nfrom textkit import slugify\n```", "no plan here", "```probes\n" + "\n".join(many) + "\n```"])
 setup, probes = agent.generate_probes(Task(), m, "CONTEXT")
-check("two calls when probes are plentiful", len(m.prompts) == 2, len(m.prompts))
+check("fallback: setup, plan, probe call", len(m.prompts) == 3, len(m.prompts))
 check("setup and probes returned", setup == "from textkit import slugify" and probes == many, (setup, len(probes)))
-check("probe call shows the setup", "from textkit import slugify" in m.prompts[1] and "step 2 of 2" in m.prompts[1])
+check("probe call shows the setup", "from textkit import slugify" in m.prompts[2] and "step 2 of 2" in m.prompts[2])
+
+# 7b. area plan -> one call per area, probes kept in area order, blocks closed early and prose between them
+plan = "1. AREA: slugs | slugify | basics\n- **AREA**: options | slugify(sep=...) | separators\nAREA: errors | x | y\n"
+m = FakeModel(["```python\nfrom textkit import slugify\n```", plan],
+              area_replies={"slugs": "```probes\nslugify('a')\n```\nand more:\n```\nslugify('b')\n```",
+                            "options": "slugify('a')\nslugify('c', sep='_')",
+                            "errors": "```python\nslugify(None)\n"})
+setup, probes = agent.generate_probes(Task(), m, "CONTEXT")
+check("areas parsed from varied list styles", agent.parse_areas(plan) == ["slugs | slugify | basics",
+      "options | slugify(sep=...) | separators", "errors | x | y"], agent.parse_areas(plan))
+check("probes gathered across areas in order",
+      probes == ["slugify('a')", "slugify('b')", "slugify('c', sep='_')", "slugify(None)"], probes)
+check("no single probe call after areas", len(m.prompts) == 2, len(m.prompts))
 
 # 8. few probes -> one top-up call; duplicates dropped
-m = FakeModel(["```python\nfrom textkit import slugify\n```", "```probes\nslugify('a')\nslugify('b')\n```",
+m = FakeModel(["```python\nfrom textkit import slugify\n```", "", "```probes\nslugify('a')\nslugify('b')\n```",
                "```probes\nslugify('b')\nslugify('c')\n```"])
 setup, probes = agent.generate_probes(Task(), m, "CONTEXT")
-check("top-up call when probes are few", len(m.prompts) == 3 and "far too few" in m.prompts[2], len(m.prompts))
+check("top-up call when probes are few", len(m.prompts) == 4 and "far too few" in m.prompts[3], len(m.prompts))
 check("top-up adds only new probes", probes == ["slugify('a')", "slugify('b')", "slugify('c')"], probes)
 
 # 9. setup reply that already contains probes: they are kept
-m = FakeModel(["```python\nfrom textkit import slugify\n```\n```probes\nslugify('x')\n```",
+m = FakeModel(["```python\nfrom textkit import slugify\n```\n```probes\nslugify('x')\n```", "",
                "```probes\n" + "\n".join(many) + "\n```"])
 setup, probes = agent.generate_probes(Task(), m, "CONTEXT")
 check("probes written early are kept", probes[0] == "slugify('x')" and len(probes) == 201, probes[:2])
+
+# 9c. feedback on raising probes only when it looks like misuse
+raised = [dict(expr=f"f({i})", exc="ParseError", msg="bad") for i in range(10)]
+check("feedback given when many raise", "10 raised" in agent.raised_feedback(raised, 20))
+check("no feedback when few raise", agent.raised_feedback(raised[:3], 20) == "")
+check("no feedback when the share is small", agent.raised_feedback(raised, 100) == "")
 
 # 9b. prose plus a try block before the data; truncated docstring does not shrink the setup to a tail
 r = "Setup below\ntry:\n    import textkit\nexcept ImportError:\n    textkit = None\nA = 1"
@@ -190,6 +215,35 @@ try:
 except SyntaxError as e:
     ok = repr(e)
 check("emitted tests compile", ok is True, ok)
+
+# 14. module-level values built by calls become lazy functions; reads become calls
+lz_setup = """from tenacity import Retrying, stop_after_attempt, wait_fixed
+STOP3 = stop_after_attempt(3)
+WAITS = [wait_fixed(1), wait_fixed(2)]
+PAIR = (STOP3, 1)
+NUMS = [1, 2, 3]
+
+def attempts(fn, stop=STOP3):
+    r = Retrying(stop=STOP3)
+    return r
+
+class K:
+    X = STOP3
+
+    def m(self):
+        return STOP3
+"""
+lz_probes = ["STOP3", "WAITS[0]", "attempts(lambda: 1)", "PAIR[0]", "NUMS", "(lambda STOP3: STOP3)(5)", "K().m()"]
+new_setup, new_probes, lazy = agent.lazify(lz_setup, lz_probes)
+check("lazy names found, data left alone", lazy == ["PAIR", "STOP3", "WAITS"], lazy)
+check("probes read lazy values through calls", new_probes == ["STOP3()", "WAITS()[0]", "attempts(lambda: 1)", "PAIR()[0]",
+      "NUMS", "(lambda STOP3: STOP3)(5)", "K().m()"], new_probes)
+check("function bodies call, defaults and class bodies untouched",
+      "Retrying(stop=STOP3())" in new_setup and "stop=STOP3)" in new_setup and "X = STOP3\n" in new_setup
+      and "return STOP3()" in new_setup and "def PAIR():\n    return (STOP3(), 1)" in new_setup, new_setup)
+check("lazy setup passes the module-level rule",
+      not any("module level" in p for p in agent.setup_problems(Task(), new_setup)), agent.setup_problems(Task(), new_setup))
+check("nothing to do leaves the setup as it is", agent.lazify("A = [1]\n", ["A"]) == ("A = [1]\n", ["A"], []))
 
 print()
 print("\n".join(LOG[-12:]))

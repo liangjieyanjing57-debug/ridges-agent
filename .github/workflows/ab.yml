@@ -15,6 +15,9 @@ on:
       cap:
         description: "stop before total model spend passes this many USD"
         default: "2.0"
+      budget:
+        description: "per-problem inference budget in USD (RIDGES_MAX_COST_USD); production uses 0.29"
+        default: "0.29"
 
 permissions:
   contents: read
@@ -36,7 +39,7 @@ jobs:
       - name: Run A/B
         env:
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
-          RIDGES_MAX_COST_USD: "0.29"
+          RIDGES_MAX_COST_USD: ${{ inputs.budget }}
         run: |
           test -n "$OPENROUTER_API_KEY" || { echo "OPENROUTER_API_KEY secret is missing"; exit 1; }
           python local/ab_run.py --bench "$RUNNER_TEMP/ridges-bench/test-generation" --work "$RUNNER_TEMP/work" \

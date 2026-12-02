@@ -31,6 +31,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import tokenize
 import traceback
@@ -76,18 +77,35 @@ def time_left():
 # ---------------------------------------------------------------------------
 
 
+# Sampling recommended for qwen3-coder-next (temperature 1.0, top_p 0.95, top_k 40). Greedy decoding made long
+# replies fall into repetition: 14,000 output tokens came back as 16,750 characters holding 91 probes.
+SAMPLING = {"temperature": 1.0, "top_p": 0.95, "top_k": 40}
+RUN_ID = os.getenv("EVALUATION_RUN_ID") or os.getenv("RUN_ID") or ""
+
+
 class Model:
+    """Chat client. Tries, in order: OpenRouter (the sandbox proxies it transparently), the sandbox proxy's
+    OpenAI-style route, and the proxy's older /api/inference route; the first one that answers is kept."""
+
     def __init__(self):
         self.spent = 0.0
         self.blocked = False
         self.idx = 0
         self.last_finish = None
-        if PROXY:
-            self.url = PROXY + "/api/v1/chat/completions"
-        else:
-            base = (os.getenv("RIDGES_INFERENCE_BASE_URL") or "https://openrouter.ai/api/v1").rstrip("/")
-            self.url = base + "/chat/completions"
+        self.lock = threading.Lock()
         key = os.getenv("RIDGES_INFERENCE_API_KEY") or os.getenv("OPENROUTER_API_KEY") or ""
+        base = (os.getenv("RIDGES_INFERENCE_BASE_URL") or "").rstrip("/")
+        self.endpoints = []
+        if base:
+            self.endpoints.append(("openai", base + "/chat/completions"))
+        elif key or not PROXY:
+            self.endpoints.append(("openai", "https://openrouter.ai/api/v1/chat/completions"))
+        if PROXY:
+            self.endpoints.append(("openai", PROXY + "/api/v1/chat/completions"))
+            self.endpoints.append(("legacy", PROXY + "/api/inference"))
+        self.ep = 0
+        # A proxy that intercepts HTTPS presents its own certificate authority; requests only trusts it when told.
+        self.verify = os.getenv("REQUESTS_CA_BUNDLE") or os.getenv("SSL_CERT_FILE") or True
         self.headers = {"Content-Type": "application/json"}
         if key:
             self.headers["Authorization"] = "Bearer " + key
@@ -102,58 +120,96 @@ class Model:
                 pass
         return MAX_COST - self.spent
 
+    def _next_endpoint(self, why):
+        with self.lock:
+            if self.ep + 1 < len(self.endpoints):
+                self.ep += 1
+                log(f"inference endpoint {self.endpoints[self.ep - 1][1]} unusable ({why}); "
+                    f"trying {self.endpoints[self.ep][1]}")
+                return True
+        return False
+
     def chat(self, messages, max_tokens=14000, min_budget=0.02):
+        content, finish = self.chat2(messages, max_tokens, min_budget)
+        self.last_finish = finish
+        return content
+
+    def chat2(self, messages, max_tokens=14000, min_budget=0.02):
+        """(content, finish_reason); safe to call from several threads at once."""
         if self.blocked:
-            return None
+            return None, None
         if self.remaining() < min_budget:
             log("budget too low for another call")
-            return None
-        for attempt in range(4):
+            return None, None
+        attempt = 0
+        while attempt < 4:
             if time_left() < 120:
                 log("not enough time for another call")
-                return None
+                return None, None
             model = MODELS[self.idx]
-            payload = {
-                "model": model,
-                "messages": messages,
-                "temperature": 0,
-                "max_tokens": max_tokens,
-                "usage": {"include": True},
-            }
+            kind, url = self.endpoints[self.ep]
+            if kind == "openai":
+                payload = dict(SAMPLING, model=model, messages=messages, max_tokens=max_tokens,
+                               usage={"include": True})
+            else:
+                payload = {"run_id": RUN_ID, "model": model, "temperature": SAMPLING["temperature"],
+                           "messages": messages}
             try:
-                r = requests.post(
-                    self.url,
-                    headers=self.headers,
-                    data=json.dumps(payload),
-                    timeout=max(60.0, min(600.0, time_left() - 60.0)),
-                )
+                r = requests.post(url, headers=self.headers, data=json.dumps(payload), verify=self.verify,
+                                  timeout=max(60.0, min(600.0, time_left() - 60.0)))
+            except (requests.ConnectionError, requests.exceptions.SSLError) as e:
+                if self._next_endpoint(type(e).__name__):
+                    continue
+                log("request error:", e)
+                time.sleep(3)
+                attempt += 1
+                continue
             except Exception as e:
                 log("request error:", e)
                 time.sleep(3)
+                attempt += 1
+                continue
+            if (r.status_code in (401, 404, 405) and "model" not in r.text[:300].lower()
+                    and self._next_endpoint(f"status {r.status_code}")):
                 continue
             if r.status_code == 200:
                 try:
-                    j = r.json()
-                    content = j["choices"][0]["message"].get("content") or ""
-                    self.last_finish = j["choices"][0].get("finish_reason")
-                    usage = j.get("usage") or {}
-                    cost = usage.get("cost")
-                    if cost is None:
-                        tokens = (usage.get("prompt_tokens") or 0) + 4 * (usage.get("completion_tokens") or 0)
-                        cost = tokens * 1e-6
-                    self.spent += float(cost)
-                    log(f"model={model} cost={float(cost):.4f} spent={self.spent:.4f} "
+                    if kind == "legacy":
+                        try:
+                            body = r.json()
+                        except ValueError:
+                            body = r.text
+                        content = body if isinstance(body, str) else (
+                            body.get("choices", [{}])[0].get("message", {}).get("content") or "")
+                        finish = None
+                        prompt_chars = sum(len(str(m.get("content") or "")) for m in messages)
+                        cost = (prompt_chars / 4) * 0.2e-6 + (len(content) / 4) * 0.8e-6
+                        usage = {}
+                    else:
+                        j = r.json()
+                        content = j["choices"][0]["message"].get("content") or ""
+                        finish = j["choices"][0].get("finish_reason")
+                        usage = j.get("usage") or {}
+                        cost = usage.get("cost")
+                        if cost is None:
+                            tokens = (usage.get("prompt_tokens") or 0) + 4 * (usage.get("completion_tokens") or 0)
+                            cost = tokens * 1e-6
+                    with self.lock:
+                        self.spent += float(cost)
+                        spent = self.spent
+                    log(f"model={model} cost={float(cost):.4f} spent={spent:.4f} "
                         f"tokens in/out={usage.get('prompt_tokens')}/{usage.get('completion_tokens')} "
-                        f"chars={len(content)}")
-                    return content
+                        f"chars={len(content)} finish={finish}")
+                    return content, finish
                 except Exception as e:
                     log("bad response:", e)
-                    return None
+                    return None, None
             body = r.text[:300]
             log(f"status {r.status_code}: {body}")
+            attempt += 1
             if r.status_code == 402:
                 # OpenRouter refuses while the account's in-flight holds settle; that clears in seconds.
-                if "in_flight" in body.lower() and attempt < 3:
+                if "in_flight" in body.lower() and attempt < 4:
                     try:
                         wait = float(r.headers.get("Retry-After") or 5)
                     except ValueError:
@@ -161,18 +217,19 @@ class Model:
                     time.sleep(min(30.0, max(2.0, wait)))
                     continue
                 self.blocked = True
-                return None
+                return None, None
             if r.status_code == 429 and ("budget" in body.lower() or self.remaining() < min_budget):
                 self.blocked = True
-                return None
+                return None, None
             if r.status_code in (400, 403, 404) and self.idx + 1 < len(MODELS):
-                self.idx += 1
+                with self.lock:
+                    self.idx += 1
                 continue
             if r.status_code in (429, 500, 502, 503, 504):
                 time.sleep(5 + 5 * attempt)
                 continue
-            return None
-        return None
+            return None, None
+        return None, None
 
 
 # ---------------------------------------------------------------------------
@@ -391,20 +448,67 @@ def parse_files(text):
     return out
 
 
+# Written next to every suite. A change that makes the code loop forever would otherwise hang the whole run
+# until the grader's time limit, and a run that times out does not count as catching the change.
+HANG_GUARD_NAME = "conftest.py"
+HANG_GUARD = """import signal
+
+import pytest
+
+LIMIT_SECONDS = 5
+MAX_HANGS = 2
+
+
+class SuiteTestHung(BaseException):
+    \"\"\"Raised inside a test that runs far longer than any test here should. It is not an Exception, so
+    pytest.raises(Exception) inside a test cannot swallow it.\"\"\"
+
+
+_hangs = []
+
+
+def _on_alarm(signum, frame):
+    _hangs.append(1)
+    signal.alarm(1)
+    raise SuiteTestHung(f"test ran for more than {LIMIT_SECONDS} seconds")
+
+
+@pytest.fixture(autouse=True)
+def _limit_test_time():
+    if len(_hangs) >= MAX_HANGS:
+        raise SuiteTestHung("earlier tests hung, so this one is not run")
+    if not hasattr(signal, "SIGALRM"):
+        yield
+        return
+    previous = signal.signal(signal.SIGALRM, _on_alarm)
+    signal.alarm(LIMIT_SECONDS)
+    try:
+        yield
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, previous)
+"""
+
+
 class Suite:
     def __init__(self, task):
         self.task = task
         self.files = {}  # name -> content
 
+    def all_files(self):
+        out = dict(self.files)
+        out.setdefault(HANG_GUARD_NAME, HANG_GUARD)
+        return out
+
     def write(self):
         os.makedirs(self.task.suite_dir, exist_ok=True)
-        for name, body in self.files.items():
+        for name, body in self.all_files().items():
             with open(os.path.join(self.task.suite_dir, name), "w", encoding="utf-8") as fh:
                 fh.write(body)
 
     def copy_to(self, dest):
         os.makedirs(dest, exist_ok=True)
-        for name, body in self.files.items():
+        for name, body in self.all_files().items():
             with open(os.path.join(dest, name), "w", encoding="utf-8") as fh:
                 fh.write(body)
 
@@ -1077,11 +1181,6 @@ spec_path, out_path = sys.argv[1], sys.argv[2]
 spec = json.load(open(spec_path))
 ns = {"__name__": "recorded_setup"}
 exec(compile(ENCODER, "<encoder>", "exec"), ns)
-try:
-    exec(compile(spec["setup"], "<setup>", "exec"), ns)
-except BaseException as exc:
-    json.dump({"setup_error": "%s: %s" % (type(exc).__name__, str(exc)[:400])}, open(out_path, "w"))
-    sys.exit(0)
 
 
 def _alarm(signum, frame):
@@ -1089,6 +1188,14 @@ def _alarm(signum, frame):
 
 
 signal.signal(signal.SIGALRM, _alarm)
+try:
+    signal.alarm(10)
+    exec(compile(spec["setup"], "<setup>", "exec"), ns)
+    signal.alarm(0)
+except BaseException as exc:
+    signal.alarm(0)
+    json.dump({"setup_error": "%s: %s" % (type(exc).__name__, str(exc)[:400])}, open(out_path, "w"))
+    sys.exit(0)
 records = []
 for expr in spec["probes"]:
     rec = {"expr": expr}
@@ -1635,9 +1742,84 @@ def top_up_prompt(task, context, setup, probes):
     ]
 
 
+def areas_prompt(task, context, setup):
+    return [
+        {"role": "system", "content": SYSTEM_PROBES},
+        {"role": "user", "content": (
+            f"TASK STATEMENT:\n{task.statement}\n\n"
+            f"REPOSITORY MATERIAL:\n{context}\n\n"
+            f"SETUP (fixed):\n```python\n{setup}\n```\n\n"
+            "Before any probes are written, split the behaviour in scope into 6 to 12 areas that can each be "
+            "probed on their own and that together cover every public function, class, method, parameter, "
+            "option and rule in scope. Write one area per line, exactly in this form:\n"
+            "AREA: <short name> | <the public names, parameters, options or syntax it covers> | <behaviours and "
+            "edge cases to probe>\n"
+            "Output only these lines.")},
+    ]
+
+
+def area_probes_prompt(task, context, setup, area, areas):
+    plan = "\n".join(f"- {a}" for a in areas)
+    return [
+        {"role": "system", "content": SYSTEM_PROBES},
+        {"role": "user", "content": (
+            f"TASK STATEMENT:\n{task.statement}\n\n"
+            f"REPOSITORY MATERIAL:\n{context}\n\n"
+            f"SETUP (fixed; every name below is available to the probes):\n```python\n{setup}\n```\n\n"
+            f"The probes are written area by area. All areas:\n{plan}\n\n"
+            f"Write the probes for this area only:\n{area}\n\n"
+            "Write 40 to 120 probes. Cover every public name the area lists, every parameter and option, normal "
+            "values, boundaries (empty, zero, one, negative, large, unicode, None where allowed), documented "
+            "errors and combinations of options. Check each call against the signatures and syntax in the "
+            "repository material. One complete expression per line, inside one ```probes block; no other text.")},
+    ]
+
+
 SETUP_MAX_LINES = 160    # a longer setup is cut back to its leading statements before the probes are written
 PROBES_WANTED = 150      # fewer probes than this from the probe call triggers one top-up call
 PROBE_LANGS = ("probes", "probe", "text", "txt", "plaintext")
+MAX_AREAS = 12
+AREA_TOKENS = 5000       # per-area replies stay short: long replies are where the model starts repeating itself
+AREA_WORKERS = 4         # area calls run side by side
+AREA_TIME_RESERVE = 650  # seconds kept for recording and the rounds that follow
+
+
+def parse_areas(reply):
+    areas = []
+    for line in (reply or "").splitlines():
+        m = re.match(r"^[\s>*#\-\d.)]*\**AREA\**\s*:\s*(.+)$", line, re.I)
+        if m and len(m.group(1).strip()) > 3:
+            area = m.group(1).strip()[:400]
+            if area not in areas:
+                areas.append(area)
+    return areas[:MAX_AREAS]
+
+
+def reply_stats(text):
+    text = text or ""
+    lines = [l.strip() for l in text.split("\n") if l.strip()]
+    blank = sum(1 for c in text if c.isspace()) / max(1, len(text))
+    return f"{len(text)} chars, {len(lines)} lines, {len(set(lines))} distinct, {blank:.0%} whitespace"
+
+
+def probes_by_area(task, model, context, setup, areas, known):
+    """One short call per area, several at a time. Returns the new probes in area order."""
+    def work(i):
+        if model.blocked or time_left() < AREA_TIME_RESERVE:
+            return None, None
+        return model.chat2(area_probes_prompt(task, context, setup, areas[i], areas), max_tokens=AREA_TOKENS)
+
+    import concurrent.futures
+    with concurrent.futures.ThreadPoolExecutor(max_workers=AREA_WORKERS) as pool:
+        replies = list(pool.map(work, range(len(areas))))
+    seen, out = set(known), []
+    for i, (reply, finish) in enumerate(replies):
+        got = [p for p in _probe_lines((reply or "").split("\n")) if p not in seen]
+        seen.update(got)
+        out += got
+        log(f"area {i + 1}/{len(areas)}: {len(got)} probes ({reply_stats(reply)}, finish={finish}) "
+            f"{areas[i][:70]}")
+    return out
 
 
 def first_python_block(text):
@@ -1646,13 +1828,8 @@ def first_python_block(text):
 
 
 def probe_text_of(reply):
-    """The text that holds probes: ```probes blocks if any, else all fenced blocks, else the whole reply."""
-    blocks = PROBE_BLOCK_RE.findall(reply or "")
-    tagged = [b for lang, b in blocks if lang.lower() in PROBE_LANGS]
-    if tagged:
-        return "\n".join(tagged)
-    if blocks:
-        return "\n".join(b for _lang, b in blocks)
+    """All of the reply: probes are read from every line, inside or outside fenced blocks, because models close
+    and reopen blocks or carry on after one; lines that are not single expressions are dropped later."""
     return reply or ""
 
 
@@ -1689,6 +1866,13 @@ def generate_probes(task, model, context):
     # A model that ignores "setup only" may already have written probes; keep them.
     early = [b for lang, b in PROBE_BLOCK_RE.findall(reply or "") if lang.lower() in PROBE_LANGS]
     probes = _probe_lines("\n".join(early).split("\n")) if early else []
+    areas = parse_areas(model.chat(areas_prompt(task, context, setup), max_tokens=1500))
+    log(f"areas: {len(areas)}")
+    if len(areas) >= 3:
+        probes += probes_by_area(task, model, context, setup, areas, probes)
+        log(f"probes from areas: {len(probes)}")
+        if probes:
+            return setup, probes
     reply = model.chat(probes_prompt(task, context, setup), max_tokens=14000)
     known = set(probes)
     probes += [p for p in _probe_lines(probe_text_of(reply).split("\n")) if p not in known]
@@ -1708,7 +1892,18 @@ def generate_probes(task, model, context):
     return setup, probes
 
 
-def more_probes_prompt(task, setup, exprs, survivors):
+def raised_feedback(raised, added):
+    """A note on how many of the last round's probes raised, with examples, when that looks like misuse."""
+    if not added or len(raised) < 5 or len(raised) < 0.25 * added:
+        return ""
+    picks = raised[:: max(1, len(raised) // 6)][:6]
+    lines = "\n".join(f"{r['expr'][:160]}  ->  {r.get('exc')}: {str(r.get('msg') or '')[:120]}" for r in picks)
+    return (f"Of the {added} probes you added last time, {len(raised)} raised an exception, for example:\n{lines}\n"
+            "Where a probe raised because it used the API or its syntax wrongly, write it correctly this time "
+            "(check the repository material); probes that deliberately test errors are fine.\n\n")
+
+
+def more_probes_prompt(task, setup, exprs, survivors, feedback=""):
     sample = "\n".join(exprs[:: max(1, len(exprs) // 120)][:120])
     changes = "\n\n".join(f"Change {i + 1}:\n```diff\n{d}\n```" for i, d in enumerate(survivors))
     return [
@@ -1717,6 +1912,7 @@ def more_probes_prompt(task, setup, exprs, survivors):
             f"TASK STATEMENT:\n{task.statement}\n\n"
             f"CURRENT SETUP:\n```python\n{setup}\n```\n\n"
             f"SAMPLE OF CURRENT PROBES:\n{sample}\n\n"
+            f"{feedback}"
             "I made each small edit below to a scratch copy of the code, and every recorded result stayed the "
             "same, so the probes do not yet observe that behaviour:\n\n"
             f"{changes}\n\n"
@@ -1783,9 +1979,108 @@ def repair_raising(task, model, setup, probes, got):
     return merged, fixed + probes, again
 
 
+def _calls_library(value):
+    return any(isinstance(sub, ast.Call) and not (isinstance(sub.func, ast.Name) and sub.func.id in PROBE_SAFE_CALLS)
+               for sub in ast.walk(value))
+
+
+class _NamesToCalls(ast.NodeTransformer):
+    """Turn reads of the given names into calls of them, except where a function binds the same name, and
+    never in code that runs when the module is imported (class bodies, defaults, decorators)."""
+
+    def __init__(self, names):
+        self.names = set(names)
+        self.bound = []
+
+    def _bound_in(self, node):
+        args = node.args
+        bound = {a.arg for a in args.posonlyargs + args.args + args.kwonlyargs}
+        bound |= {a.arg for a in (args.vararg, args.kwarg) if a is not None}
+        for sub in ast.walk(node):
+            if isinstance(sub, ast.Name) and isinstance(sub.ctx, (ast.Store, ast.Del)):
+                bound.add(sub.id)
+        return bound
+
+    def visit_FunctionDef(self, node):
+        self.bound.append(self._bound_in(node))
+        node.body = [self.visit(stmt) for stmt in node.body]
+        self.bound.pop()
+        return node
+
+    visit_AsyncFunctionDef = visit_FunctionDef
+
+    def visit_Lambda(self, node):
+        self.bound.append(self._bound_in(node))
+        node.body = self.visit(node.body)
+        self.bound.pop()
+        return node
+
+    def visit_ClassDef(self, node):
+        node.body = [self.visit(stmt) if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)) else stmt
+                     for stmt in node.body]
+        return node
+
+    def visit_Name(self, node):
+        if (isinstance(node.ctx, ast.Load) and node.id in self.names
+                and not any(node.id in b for b in self.bound)):
+            return ast.copy_location(ast.Call(func=ast.Name(id=node.id, ctx=ast.Load()), args=[], keywords=[]), node)
+        return node
+
+
+def lazify(setup, probes):
+    """Module-level values built by calling the library become zero-argument functions, and every read of them
+    becomes a call, so nothing runs at import (the statements forbid library work at import). Returns
+    (setup, probes, names made lazy)."""
+    try:
+        tree = ast.parse(setup)
+    except SyntaxError:
+        return setup, probes, []
+    single = {}
+    for node in tree.body:
+        if isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None:
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            if len(targets) == 1 and isinstance(targets[0], ast.Name):
+                single[id(node)] = targets[0].id
+    lazy = {single[id(n)] for n in tree.body if id(n) in single and _calls_library(n.value)}
+    if not lazy:
+        return setup, probes, []
+    changed = True
+    while changed:  # values that refer to a lazy value must become lazy too
+        changed = False
+        for n in tree.body:
+            name = single.get(id(n))
+            if name and name not in lazy and any(isinstance(x, ast.Name) and x.id in lazy for x in ast.walk(n.value)):
+                lazy.add(name)
+                changed = True
+    body = []
+    for n in tree.body:
+        name = single.get(id(n))
+        if name in lazy:
+            value = _NamesToCalls(lazy).visit(n.value)
+            fn = ast.FunctionDef(name=name, args=ast.arguments(posonlyargs=[], args=[], vararg=None, kwonlyargs=[],
+                                                               kw_defaults=[], kwarg=None, defaults=[]),
+                                 body=[ast.Return(value=value)], decorator_list=[], returns=None)
+            if "type_params" in ast.FunctionDef._fields:
+                fn.type_params = []
+            body.append(ast.copy_location(fn, n))
+        else:
+            body.append(_NamesToCalls(lazy).visit(n))
+    tree.body = body
+    out = []
+    for p in probes:
+        try:
+            out.append(ast.unparse(_NamesToCalls(lazy).visit(ast.parse(p, mode="eval")).body))
+        except (SyntaxError, ValueError, RecursionError):
+            out.append(p)
+    return ast.unparse(ast.fix_missing_locations(tree)), out, sorted(lazy)
+
+
 def usable_setup(task, model, setup, probes):
     """Check the setup and record the probes; one repair round if either fails. Returns (setup, probes, got)."""
     for attempt in range(2):
+        setup, probes, lazy = lazify(setup, probes)
+        if lazy:
+            log(f"setup: module-level values built by calls made lazy: {lazy[:10]}")
         problems = setup_problems(task, setup)
         if not problems:
             got = record_probes(task, setup, probes)
@@ -1828,19 +2123,24 @@ def characterize(task, model, context, suite):
     if not kept:
         return False
     log(f"recorded tests: {len(kept)}")
+    feedback = ""
     for round_no in range(RECORD_ROUNDS):
         if time_left() < 420 or model.blocked or model.remaining() < 0.03:
             break
         survivors, _tried = find_survivors(task, suite, MAX_MUTANTS)
         if not survivors:
             break
-        reply = model.chat(more_probes_prompt(task, setup, kept, survivors[:MAX_SURVIVORS_SHOWN]), max_tokens=12000)
+        reply = model.chat(more_probes_prompt(task, setup, kept, survivors[:MAX_SURVIVORS_SHOWN], feedback),
+                           max_tokens=7000)
         add_setup, new = split_probe_text(reply)
         new = [e for e in new if e not in kept]
         if add_setup is None or not new:
             log(f"probe round {round_no}: nothing new; reply starts: {response_head(reply, 400)}")
             continue
         merged = setup + ("\n\n" + add_setup if add_setup.strip() else "")
+        merged, new, lazy = lazify(merged, new)
+        if lazy:
+            log(f"probe round {round_no}: made lazy: {lazy[:10]}")
         if setup_problems(task, merged):
             log(f"probe round {round_no}: setup additions rejected")
             continue
@@ -1852,6 +2152,7 @@ def characterize(task, model, context, suite):
         before = dict(suite.files)
         new_set = set(new)
         fresh = sum(1 for r in got["records"] if r["expr"] in new_set)
+        feedback = raised_feedback([r for r in got.get("raised", []) if r["expr"] in new_set], len(new))
         now = install_recorded(task, suite, merged, got["records"], exc_classes, priority=fresh)
         if not now:
             suite.files = before
@@ -2118,8 +2419,9 @@ def find_survivors(task, suite, limit):
 
 def make_patch(task, suite):
     chunks = []
-    for name in sorted(suite.files):
-        body = suite.files[name]
+    files = suite.all_files()
+    for name in sorted(files):
+        body = files[name]
         if not body.endswith("\n"):
             body += "\n"
         rel = os.path.join(task.suite_rel, name).replace(os.sep, "/")

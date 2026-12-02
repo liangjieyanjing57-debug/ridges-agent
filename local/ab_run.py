@@ -73,13 +73,15 @@ def main():
     args = ap.parse_args()
     arms = [a.strip().upper() for a in args.arms.split(",") if a.strip().upper() in ("A", "B")] or ["A", "B"]
     os.environ.setdefault("RIDGES_MAX_COST_USD", "0.29")
+    # A run can spend its whole budget plus the last call it started; never start one that could pass the cap.
+    margin = float(os.environ["RIDGES_MAX_COST_USD"]) + 0.06
     total = 0.0
     rows = []
     with open(args.out, "a") as out:
         for rep in range(args.repeats):
             for prob in [p for p in args.problems.split(",") if p]:
                 for arm in arms:
-                    if total > args.cap - 0.35:
+                    if total > args.cap - margin:
                         print(f"stopping: spent {total:.3f} of cap {args.cap}")
                         return summarize(rows)
                     task_dir = os.path.join(args.bench, prob)
@@ -87,7 +89,8 @@ def main():
                     statement = open(os.path.join(task_dir, "instruction.md")).read().replace("/app", app)
                     fresh_suite_dir(app)
                     agent.START = time.time()
-                    agent.DEADLINE = agent.START + 1500
+                    # Same margin as the agent keeps in production (it is killed at AGENT_TIMEOUT).
+                    agent.DEADLINE = agent.START + max(120.0, agent.AGENT_TIMEOUT * 0.85 - 30.0)
                     agent._REPO_TEST_BASELINE.clear()
                     t0 = time.time()
                     try:
