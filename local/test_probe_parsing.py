@@ -23,6 +23,7 @@ def check(name, cond, detail=""):
 class Task:
     statement = "Write tests for the public API of textkit."
     pkg_dir = "/nonexistent"
+    pkg = None
 
 
 class FakeModel:
@@ -153,6 +154,7 @@ check("truncated test file salvaged", "test_more.py" in files and "def test_a" i
 class T2:
     statement = "x"
     pkg_dir = "/nonexistent"
+    pkg = None
 jm_setup = """import jmespath
 from jmespath import functions
 
@@ -244,6 +246,101 @@ check("function bodies call, defaults and class bodies untouched",
 check("lazy setup passes the module-level rule",
       not any("module level" in p for p in agent.setup_problems(Task(), new_setup)), agent.setup_problems(Task(), new_setup))
 check("nothing to do leaves the setup as it is", agent.lazify("A = [1]\n", ["A"]) == ("A = [1]\n", ["A"], []))
+
+# 15. replies of any shape: helpers and probes mixed, prose, unparseable tails
+reply = """Here you go.
+```python
+def a3_run(fn):
+    calls = []
+    return calls
+
+R = Retrying(stop=stop_after_attempt(2))
+a3_run(len)
+```
+Then:
+```probes
+a3_run(len)
+R.statistics
+```
+```python
+x = [1,
+a3_run(str)
+```
+loose_probe(1)
+"""
+adds, probes = agent.split_reply(reply)
+check("split_reply: defs and assignments become setup additions",
+      "def a3_run(fn):" in adds and "R = Retrying(stop=stop_after_attempt(2))" in adds, adds)
+check("split_reply: expressions anywhere become probes, deduplicated",
+      probes == ["a3_run(len)", "R.statistics", "a3_run(str)", "loose_probe(1)"], probes)
+
+# 16. merging helpers: a bad statement is dropped alone, values built by calls become lazy
+class T3:
+    statement = "x"
+    pkg_dir = "/nonexistent"
+    pkg = "tenacity"
+base = "from tenacity import Retrying, stop_after_attempt\n"
+adds = "import os\nR = Retrying(stop=stop_after_attempt(2))\ndef a1_go():\n    print('x')\ndef a1_ok():\n    return R.statistics"
+merged, new = agent.merge_setup(T3(), base, adds, ["R.statistics", "a1_ok()"])
+check("merge: forbidden statement dropped, the rest kept", "def a1_go" not in merged and "def a1_ok" in merged
+      and "import os" in merged, merged)
+check("merge: module-level call made lazy in setup and probes",
+      "def R():" in merged and "return R().statistics" in merged and new == ["R().statistics", "a1_ok()"], (merged, new))
+check("merge: nothing to add leaves setup alone", agent.merge_setup(T3(), base, "", ["p()"]) == (base, ["p()"]))
+
+# 17. every public name importable from the probes
+class T4:
+    statement = "Import from `boltons.iterutils`; do not import private names."
+    pkg = "boltons"
+s4 = agent.ensure_imports(T4(), "from boltons.iterutils import chunked\n")
+check("ensure_imports adds the package and a star import of the import module",
+      s4.startswith("import boltons\nfrom boltons.iterutils import *\n"), s4)
+check("ensure_imports does not repeat itself", agent.ensure_imports(T4(), s4) == s4)
+
+# 18. repair is asked for when many probes misuse the API, even if they are under 40% of all probes
+calls = []
+class M5(FakeModel):
+    def chat(self, messages, max_tokens=14000, min_budget=0.02):
+        calls.append(messages[-1]["content"])
+        return ""
+own = [dict(expr=f"r{i}()", kind="raises", exc="NameError", where="probe", msg="x") for i in range(30)]
+got = {"records": [], "raised": own}
+agent.repair_raising(Task(), M5([]), "S = 1\n", [f"p{i}()" for i in range(200)], got)
+check("repair asked for 30 NameErrors among 200 probes", len(calls) == 1, len(calls))
+
+# 19. test files that would run library code at import are recognised
+check("import-time work: module-level call", agent.import_time_work("from x import f\nY = f(1)\ndef test_a():\n    pass\n") is not None)
+check("import-time work: parametrize with a call", agent.import_time_work(
+    "import pytest\nfrom x import f\n@pytest.mark.parametrize('a', f())\ndef test_a(a):\n    pass\n") is not None)
+check("import-time work: literals, fixtures and marks are fine", agent.import_time_work(
+    "import pytest\npytestmark = pytest.mark.filterwarnings('ignore')\nD = [1, 2]\n@pytest.fixture\ndef d():\n"
+    "    return D\n@pytest.mark.parametrize('a', [1, 2])\ndef test_a(a, d):\n    pass\n") is None)
+
+# 20. setup statements: rule breakers dropped one by one; failing imports and lines removed
+class T5:
+    statement = "x"
+    pkg = "fakelib"
+s5 = agent.drop_bad_statements(T5(), "import fakelib\nimport os\nX = os.environ['A']\ndef f():\n    return 1\n")
+check("drop_bad_statements keeps the good statements", "X = os.environ" not in s5 and "def f" in s5 and "import os" in s5, s5)
+fixed = agent.fix_setup_error("from fakelib import ok, Nope\nY = 1\n", {"setup_error": "ImportError: cannot import name 'Nope' from 'fakelib'"})
+check("fix_setup_error removes a name that cannot be imported", fixed == "from fakelib import ok\nY = 1\n", fixed)
+fixed = agent.fix_setup_error("import fakelib\nY = {}['k']\nZ = 2\n", {"setup_error": "KeyError: 'k'", "setup_line": 2})
+check("fix_setup_error removes the failing statement", fixed == "import fakelib\nZ = 2\n", fixed)
+
+# 21. the patch: only newlines split lines; names already present get a suffix
+import tempfile, os as _os
+d = tempfile.mkdtemp()
+_os.makedirs(_os.path.join(d, "regression_tests"))
+open(_os.path.join(d, "regression_tests", "test_a.py"), "w").write("x")
+class T6:
+    repo = d
+    suite_rel = "regression_tests"
+    suite_dir = _os.path.join(d, "regression_tests")
+s6 = agent.Suite(T6())
+s6.files = {"test_a.py": "S = 'a\u2028b\x0cc'\n"}
+patch = agent.make_patch(T6(), s6)
+check("patch renames a file that already exists", "b/regression_tests/test_a_2.py" in patch and "b/regression_tests/conftest.py" in patch)
+check("patch keeps unicode line separators inside lines", "+S = 'a\u2028b\x0cc'\n" in patch)
 
 print()
 print("\n".join(LOG[-12:]))

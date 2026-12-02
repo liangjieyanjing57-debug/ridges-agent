@@ -35,9 +35,14 @@ import threading
 import time
 import tokenize
 import traceback
+import urllib.error
+import urllib.request
+import ssl
+import socket
 import xml.etree.ElementTree as ET
 
-import requests
+# Only the standard library: agent.py runs inside the task container, which has Python, pytest and the
+# library's own dependencies, and nothing else (no requests).
 
 # ---------------------------------------------------------------------------
 # Runtime limits
@@ -83,14 +88,58 @@ SAMPLING = {"temperature": 1.0, "top_p": 0.95, "top_k": 40}
 RUN_ID = os.getenv("EVALUATION_RUN_ID") or os.getenv("RUN_ID") or ""
 
 
+class HttpResult:
+    def __init__(self, status_code, text, headers):
+        self.status_code = status_code
+        self.text = text
+        self.headers = headers
+
+    def json(self):
+        return json.loads(self.text)
+
+
+class Unreachable(Exception):
+    """The endpoint could not be reached at all: name resolution, refused connection or TLS failure."""
+
+
+def http(method, url, body=None, headers=None, timeout=60.0):
+    """One HTTP request with the standard library. Returns HttpResult for every HTTP status; raises Unreachable
+    when no HTTP exchange took place and TimeoutError when the server stopped answering."""
+    data = None if body is None else body.encode("utf-8")
+    req = urllib.request.Request(url, data=data, method=method, headers=dict(headers or {}))
+    ctx = None
+    if url.startswith("https://"):
+        # The default context honours SSL_CERT_FILE / SSL_CERT_DIR, which is how an intercepting proxy's
+        # certificate authority is normally made trusted; REQUESTS_CA_BUNDLE is honoured as well.
+        ctx = ssl.create_default_context(cafile=os.getenv("REQUESTS_CA_BUNDLE") or None)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
+            return HttpResult(resp.status, resp.read().decode("utf-8", "replace"), resp.headers)
+    except urllib.error.HTTPError as e:
+        try:
+            text = e.read().decode("utf-8", "replace")
+        except Exception:
+            text = ""
+        return HttpResult(e.code, text, e.headers or {})
+    except urllib.error.URLError as e:
+        reason = getattr(e, "reason", e)
+        if isinstance(reason, (TimeoutError, socket.timeout)):
+            raise TimeoutError(str(reason))
+        raise Unreachable(str(reason))
+    except (TimeoutError, socket.timeout) as e:
+        raise TimeoutError(str(e))
+    except (ssl.SSLError, ConnectionError) as e:
+        raise Unreachable(str(e))
+
+
 class Model:
-    """Chat client. Tries, in order: OpenRouter (the sandbox proxies it transparently), the sandbox proxy's
-    OpenAI-style route, and the proxy's older /api/inference route; the first one that answers is kept."""
+    """Chat client. Endpoints, in order: OpenRouter (the sandbox intercepts and meters it), the sandbox proxy's
+    OpenAI-style route, the proxy's older /api/inference route. The first one that answers is kept. Only models
+    the proxy reports as allowed are used, and a model is only abandoned when it is refused or unknown."""
 
     def __init__(self):
         self.spent = 0.0
         self.blocked = False
-        self.idx = 0
         self.last_finish = None
         self.lock = threading.Lock()
         key = os.getenv("RIDGES_INFERENCE_API_KEY") or os.getenv("OPENROUTER_API_KEY") or ""
@@ -104,19 +153,38 @@ class Model:
             self.endpoints.append(("openai", PROXY + "/api/v1/chat/completions"))
             self.endpoints.append(("legacy", PROXY + "/api/inference"))
         self.ep = 0
-        # A proxy that intercepts HTTPS presents its own certificate authority; requests only trusts it when told.
-        self.verify = os.getenv("REQUESTS_CA_BUNDLE") or os.getenv("SSL_CERT_FILE") or True
         self.headers = {"Content-Type": "application/json"}
         if key:
             self.headers["Authorization"] = "Bearer " + key
+        self.models = list(MODELS)
+        allowed = self._allowed_models()
+        if allowed:
+            self.models = [m for m in MODELS if m in allowed] + [m for m in allowed if m not in MODELS]
+        self.idx = 0
+        log(f"inference: endpoints={[u for _k, u in self.endpoints]} models={self.models}")
+
+    def _usage(self):
+        if not PROXY:
+            return None
+        try:
+            r = http("GET", PROXY + "/api/v1/usage", timeout=10)
+            if r.status_code == 200:
+                return r.json()
+        except Exception:
+            pass
+        return None
+
+    def _allowed_models(self):
+        usage = self._usage() or {}
+        models = usage.get("models") if isinstance(usage, dict) else None
+        return [m for m in models if isinstance(m, str)] if isinstance(models, list) else []
 
     def remaining(self):
-        if PROXY:
+        usage = self._usage()
+        if isinstance(usage, dict):
             try:
-                r = requests.get(PROXY + "/api/v1/usage", timeout=10)
-                if r.status_code == 200:
-                    return float(r.json().get("budget_remaining_usd"))
-            except Exception:
+                return float(usage.get("budget_remaining_usd"))
+            except (TypeError, ValueError):
                 pass
         return MAX_COST - self.spent
 
@@ -129,13 +197,21 @@ class Model:
                 return True
         return False
 
+    def _next_model(self, why):
+        with self.lock:
+            if self.idx + 1 < len(self.models):
+                self.idx += 1
+                log(f"model {self.models[self.idx - 1]} unusable ({why}); trying {self.models[self.idx]}")
+                return True
+        return False
+
     def chat(self, messages, max_tokens=14000, min_budget=0.02):
         content, finish = self.chat2(messages, max_tokens, min_budget)
         self.last_finish = finish
         return content
 
     def chat2(self, messages, max_tokens=14000, min_budget=0.02):
-        """(content, finish_reason); safe to call from several threads at once."""
+        """(content, finish_reason), or (None, None) when no answer could be had. Safe from several threads."""
         if self.blocked:
             return None, None
         if self.remaining() < min_budget:
@@ -146,7 +222,7 @@ class Model:
             if time_left() < 120:
                 log("not enough time for another call")
                 return None, None
-            model = MODELS[self.idx]
+            model = self.models[self.idx]
             kind, url = self.endpoints[self.ep]
             if kind == "openai":
                 payload = dict(SAMPLING, model=model, messages=messages, max_tokens=max_tokens,
@@ -155,40 +231,42 @@ class Model:
                 payload = {"run_id": RUN_ID, "model": model, "temperature": SAMPLING["temperature"],
                            "messages": messages}
             try:
-                r = requests.post(url, headers=self.headers, data=json.dumps(payload), verify=self.verify,
-                                  timeout=max(60.0, min(600.0, time_left() - 60.0)))
-            except (requests.ConnectionError, requests.exceptions.SSLError) as e:
-                if self._next_endpoint(type(e).__name__):
+                r = http("POST", url, json.dumps(payload), self.headers,
+                         timeout=max(60.0, min(600.0, time_left() - 60.0)))
+            except Unreachable as e:
+                if self._next_endpoint(f"unreachable: {e}"):
                     continue
-                log("request error:", e)
-                time.sleep(3)
+                log("inference unreachable:", e)
                 attempt += 1
-                continue
-            except Exception as e:
-                log("request error:", e)
                 time.sleep(3)
+                continue
+            except Exception as e:  # a timeout or a dropped connection: try again
+                log("request error:", type(e).__name__, e)
                 attempt += 1
+                time.sleep(3)
                 continue
-            if (r.status_code in (401, 404, 405) and "model" not in r.text[:300].lower()
-                    and self._next_endpoint(f"status {r.status_code}")):
-                continue
+            body = r.text[:300]
+            low = body.lower()
             if r.status_code == 200:
                 try:
                     if kind == "legacy":
                         try:
-                            body = r.json()
+                            parsed = r.json()
                         except ValueError:
-                            body = r.text
-                        content = body if isinstance(body, str) else (
-                            body.get("choices", [{}])[0].get("message", {}).get("content") or "")
+                            parsed = r.text
+                        if isinstance(parsed, str):
+                            content = parsed
+                        else:
+                            content = ((parsed.get("choices") or [{}])[0].get("message") or {}).get("content") or ""
                         finish = None
+                        usage = {}
                         prompt_chars = sum(len(str(m.get("content") or "")) for m in messages)
                         cost = (prompt_chars / 4) * 0.2e-6 + (len(content) / 4) * 0.8e-6
-                        usage = {}
                     else:
                         j = r.json()
-                        content = j["choices"][0]["message"].get("content") or ""
-                        finish = j["choices"][0].get("finish_reason")
+                        choice = (j.get("choices") or [{}])[0]
+                        content = (choice.get("message") or {}).get("content") or ""
+                        finish = choice.get("finish_reason")
                         usage = j.get("usage") or {}
                         cost = usage.get("cost")
                         if cost is None:
@@ -202,32 +280,36 @@ class Model:
                         f"chars={len(content)} finish={finish}")
                     return content, finish
                 except Exception as e:
-                    log("bad response:", e)
+                    log("bad response:", type(e).__name__, e, body)
                     return None, None
-            body = r.text[:300]
-            log(f"status {r.status_code}: {body}")
+            log(f"status {r.status_code} from {url}: {body}")
             attempt += 1
+            model_problem = "model" in low or "endpoint" in low
+            if r.status_code in (401, 404, 405) and not model_problem and self._next_endpoint(f"status {r.status_code}"):
+                attempt -= 1
+                continue
+            if r.status_code in (403, 404) and model_problem and self._next_model(f"status {r.status_code}"):
+                attempt -= 1
+                continue
             if r.status_code == 402:
                 # OpenRouter refuses while the account's in-flight holds settle; that clears in seconds.
-                if "in_flight" in body.lower() and attempt < 4:
+                if "in_flight" in low and attempt < 4:
                     try:
                         wait = float(r.headers.get("Retry-After") or 5)
-                    except ValueError:
+                    except (TypeError, ValueError):
                         wait = 5.0
                     time.sleep(min(30.0, max(2.0, wait)))
                     continue
                 self.blocked = True
                 return None, None
-            if r.status_code == 429 and ("budget" in body.lower() or self.remaining() < min_budget):
+            if r.status_code == 429 and ("budget" in low or self.remaining() < min_budget):
                 self.blocked = True
                 return None, None
-            if r.status_code in (400, 403, 404) and self.idx + 1 < len(MODELS):
-                with self.lock:
-                    self.idx += 1
-                continue
-            if r.status_code in (429, 500, 502, 503, 504):
+            if r.status_code in (408, 409, 425, 429, 500, 502, 503, 504):
                 time.sleep(5 + 5 * attempt)
                 continue
+            if r.status_code in (401, 403):
+                self.blocked = True  # refused for good: key or model not accepted
             return None, None
         return None, None
 
@@ -334,39 +416,84 @@ def read(path, limit=None):
     return s if limit is None else s[:limit]
 
 
+def _defined_names(path):
+    try:
+        tree = ast.parse(read(path))
+    except SyntaxError:
+        return set()
+    names = set()
+    for node in tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            names.add(node.name)
+        elif isinstance(node, (ast.Assign, ast.AnnAssign)):
+            for t in (node.targets if isinstance(node, ast.Assign) else [node.target]):
+                if isinstance(t, ast.Name):
+                    names.add(t.id)
+    return names
+
+
+def context_sources(task):
+    """Source files to show, most useful first: the package's public face (__init__), the files the statement
+    names, then other package modules that define names in scope (exception classes, enums, helpers)."""
+    order = []
+    if task.pkg_dir and os.path.isdir(task.pkg_dir):
+        init = os.path.join(task.pkg_dir, "__init__.py")
+        if os.path.isfile(init):
+            order.append(init)
+    order += [t for t in task.targets if t not in order]
+    if task.pkg_dir and os.path.isdir(task.pkg_dir):
+        idents = scope_identifiers(task.statement)
+        ranked = []
+        for root, dirs, files in os.walk(task.pkg_dir):
+            dirs[:] = sorted(d for d in dirs if d not in ("tests", "test", "__pycache__"))
+            for f in sorted(files):
+                path = os.path.join(root, f)
+                if not f.endswith(".py") or path in order:
+                    continue
+                mod = os.path.splitext(f)[0]
+                hits = len(_defined_names(path) & idents) + (2 if mod in idents else 0)
+                if hits:
+                    ranked.append((-hits, path))
+        order += [p for _h, p in sorted(ranked)]
+    return order
+
+
 def build_context(task):
     parts = []
-    budget = CONTEXT_CHARS
-    for t in task.targets:
-        s = read(t, 60_000)
-        rel = os.path.relpath(t, task.repo)
-        block = f"### SOURCE {rel}\n```python\n{s}\n```\n"
-        if len(block) > budget:
-            block = block[:budget]
-        parts.append(block)
-        budget -= len(block)
+    budget = CONTEXT_CHARS - 50_000  # sources first; docs and examples get the rest
+    for t in context_sources(task):
         if budget <= 0:
             break
-    # Documentation mentioning the package.
-    doc_files = []
+        s = read(t, min(60_000, budget))
+        rel = os.path.relpath(t, task.repo)
+        parts.append(f"### SOURCE {rel}\n```python\n{s}\n```\n")
+        budget -= len(s)
+    budget += 50_000
+    # Documentation: files the statement names first, then the README, then the rest of docs/.
+    named = [m.group(1) for m in re.finditer(r"`([\w./-]+\.(?:rst|md|txt))`", task.statement)]
+    doc_files = [os.path.join(task.repo, n) for n in named if os.path.isfile(os.path.join(task.repo, n))]
     for d in ("README.rst", "README.md", "README.txt", "README"):
         p = os.path.join(task.repo, d)
-        if os.path.isfile(p):
+        if os.path.isfile(p) and p not in doc_files:
             doc_files.append(p)
+    rest = []
     for sub in ("doc", "docs"):
         base = os.path.join(task.repo, sub)
         if os.path.isdir(base):
             for root, _d, files in os.walk(base):
                 for f in sorted(files):
-                    if f.endswith((".rst", ".md", ".txt")):
-                        doc_files.append(os.path.join(root, f))
-    doc_budget = min(30_000, max(0, budget))
+                    p = os.path.join(root, f)
+                    if f.endswith((".rst", ".md", ".txt")) and p not in doc_files:
+                        rest.append(p)
+    # Reference pages before project history and housekeeping.
+    late = re.compile(r"change|history|release|news|contribut|licen|author|code.of.conduct|todo", re.I)
+    doc_files += sorted(rest, key=lambda p: (bool(late.search(os.path.basename(p))), p))
+    doc_budget = min(35_000, max(0, budget - 15_000))
     for p in doc_files:
         if doc_budget <= 0:
             break
         s = read(p, doc_budget)
-        rel = os.path.relpath(p, task.repo)
-        parts.append(f"### DOC {rel}\n{s}\n")
+        parts.append(f"### DOC {os.path.relpath(p, task.repo)}\n{s}\n")
         doc_budget -= len(s)
         budget -= len(s)
     # The repository's own tests, for API usage examples.
@@ -452,11 +579,17 @@ def parse_files(text):
 # until the grader's time limit, and a run that times out does not count as catching the change.
 HANG_GUARD_NAME = "conftest.py"
 HANG_GUARD = """import signal
+import time
 
 import pytest
 
 LIMIT_SECONDS = 5
 MAX_HANGS = 2
+# The grader stops a run after 60 seconds and then counts nothing from it. On the code as it is today the
+# suite finishes far sooner; if a changed copy of the code makes everything slow, the remaining tests fail at
+# once so that the run still ends, with failures, inside the limit.
+SESSION_SECONDS = 50
+_STARTED = time.monotonic()
 
 
 class SuiteTestHung(BaseException):
@@ -477,6 +610,8 @@ def _on_alarm(signum, frame):
 def _limit_test_time():
     if len(_hangs) >= MAX_HANGS:
         raise SuiteTestHung("earlier tests hung, so this one is not run")
+    if time.monotonic() - _STARTED > SESSION_SECONDS:
+        raise SuiteTestHung(f"the suite has run for more than {SESSION_SECONDS} seconds")
     if not hasattr(signal, "SIGALRM"):
         yield
         return
@@ -499,12 +634,6 @@ class Suite:
         out = dict(self.files)
         out.setdefault(HANG_GUARD_NAME, HANG_GUARD)
         return out
-
-    def write(self):
-        os.makedirs(self.task.suite_dir, exist_ok=True)
-        for name, body in self.all_files().items():
-            with open(os.path.join(self.task.suite_dir, name), "w", encoding="utf-8") as fh:
-                fh.write(body)
 
     def copy_to(self, dest):
         os.makedirs(dest, exist_ok=True)
@@ -553,8 +682,56 @@ class Suite:
 FORBIDDEN_IN_TESTS = ("__file__", "getsource", "os.environ", "sys.argv", "time.sleep(", "socket.", "urllib.request")
 
 
+def _literal_args(call):
+    """True if a decorator call only takes literal-ish arguments (no calls except safe builtins)."""
+    return not any(isinstance(sub, ast.Call) and not (isinstance(sub.func, ast.Name) and sub.func.id in PROBE_SAFE_CALLS)
+                   for arg in list(call.args) + [k.value for k in call.keywords] for sub in ast.walk(arg))
+
+
+def import_time_work(body):
+    """Module-level code in a test file that would run the library at import or collection time (the statements
+    forbid it, and under a changed library it turns a failing test into an uncounted collection error).
+    Returns a description of the first such statement, or None."""
+    try:
+        tree = ast.parse(body)
+    except SyntaxError:
+        return "does not parse"
+    for node in tree.body:
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            continue
+        if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant):
+            continue
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            for dec in node.decorator_list:
+                target = dec.func if isinstance(dec, ast.Call) else dec
+                chain = ast.unparse(target)
+                if not chain.startswith("pytest."):
+                    return f"line {dec.lineno}: decorator {chain}"
+                if isinstance(dec, ast.Call) and not _literal_args(dec):
+                    return f"line {dec.lineno}: decorator arguments call code"
+            if isinstance(node, ast.ClassDef):
+                for sub in node.body:
+                    if isinstance(sub, (ast.Assign, ast.AnnAssign)) and sub.value is not None and _calls_library(sub.value):
+                        return f"line {sub.lineno}: class attribute calls code"
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                for d in node.args.defaults + [d for d in node.args.kw_defaults if d is not None]:
+                    if _calls_library(d):
+                        return f"line {node.lineno}: default value calls code"
+            continue
+        if isinstance(node, (ast.Assign, ast.AnnAssign)):
+            if node.value is not None and _calls_library(node.value):
+                calls = [c for c in ast.walk(node.value) if isinstance(c, ast.Call)]
+                if all(ast.unparse(c.func).startswith("pytest.") and _literal_args(c) for c in calls):
+                    continue  # pytestmark = pytest.mark.something(...)
+                return f"line {node.lineno}: module-level value calls code"
+            continue
+        return f"line {getattr(node, 'lineno', 0)}: {type(node).__name__} at module level"
+    return None
+
+
 def hygiene_filter(task, files):
-    """Remove tests that reach into private names or depend on paths/environment."""
+    """Remove tests that reach into private names or depend on paths/environment, and files that would do
+    library work when imported."""
     out = {}
     pkg = re.escape(task.pkg or "")
     private_import = re.compile(rf"^\s*(from\s+{pkg}(\.\w+)*\s+import\s+.*\b_\w|from\s+{pkg}\._|import\s+{pkg}\._)", re.M) if pkg else None
@@ -569,6 +746,10 @@ def hygiene_filter(task, files):
     for name, body in files.items():
         if private_import and private_import.search(body):
             log(f"dropping {name}: imports private names")
+            continue
+        work = import_time_work(body)
+        if work:
+            log(f"dropping {name}: would run code at import ({work})")
             continue
         try:
             tree = ast.parse(body)
@@ -985,8 +1166,12 @@ def mutation_sites(tree):
         # an inverted condition.
         if isinstance(node, (ast.Assign, ast.AugAssign)) or (
                 isinstance(node, ast.AnnAssign) and node.value is not None) or (
-                isinstance(node, ast.Expr) and isinstance(node.value, ast.Call)):
+                isinstance(node, ast.Expr) and isinstance(node.value, ast.Call)) or (
+                isinstance(node, ast.Return) and node.value is not None
+                and not (isinstance(node.value, ast.Constant) and node.value.value is None)):
             sites.append((idx, "stmt", 0, owner))
+        if isinstance(node, ast.AugAssign) and type(node.op) in SWAP_BIN:
+            sites.append((idx, "aug", 0, owner))
         elif isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in docstrings:
             sites.append((idx, "str", 0, owner))
         elif isinstance(node, (ast.If, ast.IfExp)):
@@ -1002,7 +1187,7 @@ def apply_mutation(source, site):
             continue
         if kind == "cmp":
             node.ops[j] = SWAP_CMP[type(node.ops[j])]()
-        elif kind == "bin":
+        elif kind in ("bin", "aug"):
             node.op = SWAP_BIN[type(node.op)]()
         elif kind == "bool":
             node.op = ast.Or() if isinstance(node.op, ast.And) else ast.And()
@@ -1183,27 +1368,47 @@ ns = {"__name__": "recorded_setup"}
 exec(compile(ENCODER, "<encoder>", "exec"), ns)
 
 
+class ProbeTimeout(BaseException):
+    # Not an Exception, so library code that catches Exception (retry loops) cannot swallow it.
+    pass
+
+
 def _alarm(signum, frame):
-    raise TimeoutError("probe timeout")
+    signal.alarm(1)  # keep interrupting code that swallows even BaseException
+    raise ProbeTimeout()
 
 
 signal.signal(signal.SIGALRM, _alarm)
+out = open(out_path, "a", encoding="utf-8")
+
+
+def emit(obj):
+    out.write(json.dumps(obj) + "\n")
+    out.flush()
+
+
 try:
     signal.alarm(10)
     exec(compile(spec["setup"], "<setup>", "exec"), ns)
     signal.alarm(0)
 except BaseException as exc:
     signal.alarm(0)
-    json.dump({"setup_error": "%s: %s" % (type(exc).__name__, str(exc)[:400])}, open(out_path, "w"))
+    line, tb = None, exc.__traceback__
+    while tb is not None:
+        if tb.tb_frame.f_code.co_filename == "<setup>":
+            line = tb.tb_lineno
+        tb = tb.tb_next
+    if line is None and isinstance(exc, SyntaxError) and exc.filename == "<setup>":
+        line = exc.lineno
+    emit({"setup_error": "%s: %s" % (type(exc).__name__, str(exc)[:400]), "setup_line": line})
     sys.exit(0)
-records = []
 for expr in spec["probes"]:
     rec = {"expr": expr}
     try:
         signal.alarm(2)
         rec["value"] = ns["_enc"](eval(compile(expr, "<probe>", "eval"), ns))
         rec["kind"] = "ok"
-    except TimeoutError:
+    except ProbeTimeout:
         rec["kind"] = "skip"
     except BaseException as exc:
         if isinstance(exc, (KeyboardInterrupt, SystemExit)) or "unsupported result type" in str(exc):
@@ -1226,8 +1431,7 @@ for expr in spec["probes"]:
                 rec["msg"] = ""
     finally:
         signal.alarm(0)
-    records.append(rec)
-json.dump({"records": records}, open(out_path, "w"))
+    emit(rec)
 '''
 
 # Builtins and modules count only when named directly: jmespath.compile() or obj.open() are library API.
@@ -1450,8 +1654,13 @@ def setup_problems(task, setup):
     return problems
 
 
+RECORD_CHUNK_SECONDS = 60  # a recorder process that runs longer is stopped; the probe it was on is skipped
+
+
 def _record_once(task, setup, probes, tag):
-    """Evaluate probes on the current code in fresh processes; returns records or {'setup_error': ...}."""
+    """Evaluate probes on the current code in fresh processes; returns {'records': [...]} (one per probe, in
+    order) or {'setup_error': ...}. Each record is written as soon as it exists, so a probe that hangs or kills
+    the process costs only itself: the run resumes after it in a new process."""
     tmp = tempfile.mkdtemp(prefix=f"rrec_{tag}_")
     try:
         script = os.path.join(tmp, "recorder.py")
@@ -1465,29 +1674,39 @@ def _record_once(task, setup, probes, tag):
                "PYTHONHASHSEED": "0", "PYTHONDONTWRITEBYTECODE": "1", "LANG": "C.UTF-8",
                "PYTHONPATH": os.pathsep.join(paths)}
         records = []
-        for start in range(0, len(probes), RECORD_CHUNK):
-            chunk = probes[start:start + RECORD_CHUNK]
+        pos = 0
+        while pos < len(probes):
+            chunk = probes[pos:pos + RECORD_CHUNK]
             spec = os.path.join(tmp, "spec.json")
-            out = os.path.join(tmp, "out.json")
+            out = os.path.join(tmp, "out.jsonl")
             with open(spec, "w", encoding="utf-8") as fh:
                 json.dump({"setup": setup, "probes": chunk}, fh)
             if os.path.exists(out):
                 os.remove(out)
             try:
-                subprocess.run([sys.executable, script, spec, out], cwd=home, env=env, timeout=90,
+                subprocess.run([sys.executable, script, spec, out], cwd=home, env=env, timeout=RECORD_CHUNK_SECONDS,
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             except subprocess.TimeoutExpired:
-                records += [{"expr": e, "kind": "skip"} for e in chunk]
-                continue
+                pass
+            got = []
             try:
                 with open(out, encoding="utf-8") as fh:
-                    got = json.load(fh)
-            except Exception:
-                records += [{"expr": e, "kind": "skip"} for e in chunk]
-                continue
-            if "setup_error" in got:
-                return got
-            records += got["records"]
+                    for line in fh:
+                        try:
+                            got.append(json.loads(line))
+                        except ValueError:
+                            break  # a line cut off when the process was stopped
+            except OSError:
+                pass
+            if got and "setup_error" in got[0]:
+                return got[0]
+            got = [g for g in got if "expr" in g][:len(chunk)]
+            records += got
+            pos += len(got)
+            if len(got) < len(chunk):
+                # The process stopped on chunk[len(got)]: skip that probe and carry on after it.
+                records.append({"expr": chunk[len(got)], "kind": "skip"})
+                pos += 1
         return {"records": records}
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
@@ -1696,8 +1915,15 @@ Probe rules:
   combining characters, digits in other scripts, text such as 'nan', 'inf', '-0', '1e5' and '0x10', negative
   zero, NaN and infinities, very large and very small numbers, None where it is accepted, nested and
   duplicated items, and inputs given as lists, tuples, iterators and other accepted forms.
-- Write between 300 and 700 probes, so that the whole reply fits. Many small, focused probes beat a few large
-  ones."""
+- Each probe stands alone: no variable carries over from one probe to the next, and no probe may rely on what
+  an earlier probe did (do not mutate the setup's data). Anything that needs several steps goes in a helper
+  that builds fresh objects, runs the steps and returns a plain-data summary.
+- Code that sleeps, waits, retries on a timer or reads the clock: pass a recording function or a fake clock
+  through its documented parameters (for example a sleep argument that appends each requested delay to a
+  list) and record what it was asked to do. Never really wait.
+- Code that draws random numbers: seed the random module inside a helper right before the call, or record only
+  properties that do not depend on the draw (for example that a value lies within its documented bounds).
+- Many small, focused probes beat a few large ones."""
 
 
 def setup_prompt(task, context):
@@ -1758,7 +1984,7 @@ def areas_prompt(task, context, setup):
     ]
 
 
-def area_probes_prompt(task, context, setup, area, areas):
+def area_probes_prompt(task, context, setup, area, areas, number):
     plan = "\n".join(f"- {a}" for a in areas)
     return [
         {"role": "system", "content": SYSTEM_PROBES},
@@ -1771,7 +1997,11 @@ def area_probes_prompt(task, context, setup, area, areas):
             "Write 40 to 120 probes. Cover every public name the area lists, every parameter and option, normal "
             "values, boundaries (empty, zero, one, negative, large, unicode, None where allowed), documented "
             "errors and combinations of options. Check each call against the signatures and syntax in the "
-            "repository material. One complete expression per line, inside one ```probes block; no other text.")},
+            "repository material.\n"
+            "If this area has multi-step or stateful behaviour, first write a ```python block with the helpers "
+            f"it needs; start every new name with a{number}_ so that it cannot clash with another area, and "
+            "follow the setup rules (imports, literal data, def/class; no library calls at module level). Then "
+            "write one ```probes block: one complete expression per line. No other text.")},
     ]
 
 
@@ -1803,23 +2033,116 @@ def reply_stats(text):
 
 
 def probes_by_area(task, model, context, setup, areas, known):
-    """One short call per area, several at a time. Returns the new probes in area order."""
+    """One short call per area, several at a time; each may add helpers for its own multi-step scenarios.
+    Returns (setup with the helpers merged, new probes in area order)."""
     def work(i):
         if model.blocked or time_left() < AREA_TIME_RESERVE:
             return None, None
-        return model.chat2(area_probes_prompt(task, context, setup, areas[i], areas), max_tokens=AREA_TOKENS)
+        return model.chat2(area_probes_prompt(task, context, setup, areas[i], areas, i + 1), max_tokens=AREA_TOKENS)
 
     import concurrent.futures
     with concurrent.futures.ThreadPoolExecutor(max_workers=AREA_WORKERS) as pool:
         replies = list(pool.map(work, range(len(areas))))
     seen, out = set(known), []
     for i, (reply, finish) in enumerate(replies):
-        got = [p for p in _probe_lines((reply or "").split("\n")) if p not in seen]
+        additions, got = split_reply(reply)
+        got = [p for p in got if p not in seen]
+        setup, got = merge_setup(task, setup, additions, got)
+        got = [p for p in got if p not in seen]
         seen.update(got)
         out += got
-        log(f"area {i + 1}/{len(areas)}: {len(got)} probes ({reply_stats(reply)}, finish={finish}) "
-            f"{areas[i][:70]}")
-    return out
+        log(f"area {i + 1}/{len(areas)}: {len(got)} probes, {len(additions.splitlines())} helper lines "
+            f"({reply_stats(reply)}, finish={finish}) {areas[i][:70]}")
+    return setup, out
+
+
+def _code_units(lines, max_merge=30):
+    """Top-level units of Python found in text: each unit starts at an unindented line and takes the indented
+    lines after it; a unit that does not parse is merged with the next ones (a call whose closing bracket sits
+    on its own line) until it does. Lines that never parse (prose) are skipped."""
+    starts = [i for i, l in enumerate(lines)
+              if l.strip() and l[:1] not in (" ", "\t") and not l.lstrip().startswith("#")]
+    units, k = [], 0
+    while k < len(starts):
+        found = False
+        for m in range(k + 1, min(len(starts), k + max_merge) + 1):
+            end = starts[m] if m < len(starts) else len(lines)
+            try:
+                units.append(ast.parse("\n".join(lines[starts[k]:end])))
+            except (SyntaxError, ValueError, RecursionError):
+                continue
+            k, found = m, True
+            break
+        if not found:
+            k += 1
+    return units
+
+
+def split_reply(reply):
+    """(setup additions as source, probes) from a reply in any shape models produce: fenced blocks of any
+    language or none, helpers and probes mixed in one block, prose around them. Top-level expressions are
+    probes; imports, assignments and def/class statements are setup additions; anything else is dropped."""
+    text = (reply or "").replace("\r\n", "\n")
+    text = re.sub(r"^[ \t]*```.*$", "", text, flags=re.M)  # fence lines go; what was inside them stays
+    additions, probes = [], []
+    for unit in _code_units(text.split("\n")):
+        for node in unit.body:
+            try:
+                if isinstance(node, ast.Expr):
+                    if not isinstance(node.value, ast.Constant):
+                        probes.append(ast.unparse(node.value))
+                elif isinstance(node, (ast.Import, ast.ImportFrom, ast.FunctionDef, ast.AsyncFunctionDef,
+                                       ast.ClassDef, ast.Assign, ast.AnnAssign)):
+                    additions.append(ast.unparse(node))
+            except Exception:
+                continue
+    return "\n\n".join(additions), _probe_lines(probes)
+
+
+def merge_setup(task, setup, additions, probes):
+    """Append helper code to the setup. A statement that breaks the setup rules is dropped on its own (the rest
+    is kept); values built by calls become lazy. Returns (setup, probes)."""
+    if not additions or not additions.strip():
+        return setup, probes
+    try:
+        nodes = ast.parse(additions).body
+    except SyntaxError:
+        return setup, probes
+    kept = []
+    for node in nodes:
+        src = ast.unparse(node)
+        lazy_src, _unused, _names = lazify(src, [])
+        problems = setup_problems(task, lazy_src)
+        if problems:
+            log(f"setup addition dropped ({problems[0][:80]}): {src.splitlines()[0][:100]}")
+            continue
+        kept.append(src)
+    if not kept:
+        return setup, probes
+    merged = setup.rstrip() + "\n\n" + "\n\n".join(kept) + "\n"
+    merged, probes, lazy = lazify(merged, probes)
+    if lazy:
+        log(f"setup additions made lazy: {lazy[:10]}")
+    if setup_problems(task, merged):
+        return setup, probes
+    return merged, probes
+
+
+def import_module_of(task):
+    m = re.search(r"Import from `([A-Za-z_][\w.]*)`", task.statement or "")
+    return m.group(1) if m else task.pkg
+
+
+def ensure_imports(task, setup):
+    """Every public name is available to the probes: a probe that names something the setup forgot to import
+    would otherwise record nothing (281 of 823 tenacity probes did)."""
+    mod = import_module_of(task)
+    lines = []
+    if task.pkg and not re.search(rf"^import\s+{re.escape(task.pkg)}\s*$", setup, re.M):
+        lines.append(f"import {task.pkg}")
+    if mod and not re.search(rf"^from\s+{re.escape(mod)}\s+import\s+\*", setup, re.M):
+        lines.append(f"from {mod} import *")
+    return ("\n".join(lines) + "\n" + setup) if lines else setup
 
 
 def first_python_block(text):
@@ -1863,14 +2186,16 @@ def generate_probes(task, model, context):
     if capped != setup:
         log(f"setup cut from {len(setup.splitlines())} to {len(capped.splitlines())} lines")
         setup = capped
+    setup = ensure_imports(task, setup)
     # A model that ignores "setup only" may already have written probes; keep them.
     early = [b for lang, b in PROBE_BLOCK_RE.findall(reply or "") if lang.lower() in PROBE_LANGS]
     probes = _probe_lines("\n".join(early).split("\n")) if early else []
     areas = parse_areas(model.chat(areas_prompt(task, context, setup), max_tokens=1500))
     log(f"areas: {len(areas)}")
     if len(areas) >= 3:
-        probes += probes_by_area(task, model, context, setup, areas, probes)
-        log(f"probes from areas: {len(probes)}")
+        setup, more = probes_by_area(task, model, context, setup, areas, probes)
+        probes += more
+        log(f"probes from areas: {len(probes)}; setup now {len(setup.splitlines())} lines")
         if probes:
             return setup, probes
     reply = model.chat(probes_prompt(task, context, setup), max_tokens=14000)
@@ -1958,20 +2283,22 @@ def fix_probes_prompt(task, setup, failing):
 def repair_raising(task, model, setup, probes, got):
     """One round of fixing probes that fail because they misuse the API. Returns (setup, probes, got)."""
     raising = got.get("raised") or []
-    if len(raising) < 20 or len(raising) < 0.4 * len(probes) or model.blocked or time_left() < 600:
+    own = [r for r in raising if r.get("exc") in PROBE_OWN_ERRORS or (
+        r.get("where") in ("probe", "setup") and r.get("exc") in ("AttributeError", "TypeError"))]
+    wanted = len(own) >= 25 or (len(raising) >= 20 and len(raising) >= 0.4 * len(probes))
+    if not wanted or model.blocked or time_left() < 600:
         return setup, probes, got
-    own = [r for r in raising if r.get("where") in ("probe", "setup")]
     pool = own if len(own) >= 20 else raising
     sample = pool[:: max(1, len(pool) // 60)][:60]
+    log(f"asking for fixes to {len(sample)} of {len(raising)} raising probes ({len(own)} look like mistakes)")
     reply = model.chat(fix_probes_prompt(task, setup, sample), max_tokens=10000)
-    add_setup, fixed = split_probe_text(reply)
-    fixed = [e for e in fixed if e not in probes]
-    if add_setup is None or not fixed:
+    additions, fixed = split_reply(reply)
+    known = set(probes)
+    fixed = [e for e in fixed if e not in known]
+    if not fixed:
         log(f"probe fixes unusable: {response_head(reply, 300)}")
         return setup, probes, got
-    merged = setup + ("\n\n" + add_setup if add_setup.strip() else "")
-    if setup_problems(task, merged):
-        merged = setup
+    merged, fixed = merge_setup(task, setup, additions, fixed)
     again = record_probes(task, merged, fixed + probes)
     if "setup_error" in again:
         return setup, probes, got
@@ -2075,23 +2402,72 @@ def lazify(setup, probes):
     return ast.unparse(ast.fix_missing_locations(tree)), out, sorted(lazy)
 
 
+def drop_bad_statements(task, setup):
+    """Remove each top-level statement that breaks the setup rules on its own; keep the rest."""
+    try:
+        nodes = ast.parse(setup).body
+    except SyntaxError:
+        return setup
+    kept, dropped = [], []
+    for node in nodes:
+        src = ast.unparse(node)
+        (dropped if setup_problems(task, src) else kept).append(src)
+    if not dropped:
+        return setup
+    log(f"setup: dropped {len(dropped)} statement(s) that break the rules, e.g. {dropped[0].splitlines()[0][:100]}")
+    return "\n\n".join(kept) + "\n"
+
+
+def fix_setup_error(setup, got):
+    """Remove what made the setup fail to run: a name that cannot be imported, or the failing statement."""
+    err = got.get("setup_error") or ""
+    try:
+        tree = ast.parse(setup)
+    except SyntaxError:
+        return None
+    m = re.search(r"cannot import name '(\w+)'", err)
+    if m:
+        name = m.group(1)
+        for node in tree.body:
+            if isinstance(node, ast.ImportFrom):
+                node.names = [a for a in node.names if a.name != name]
+        tree.body = [n for n in tree.body if not (isinstance(n, ast.ImportFrom) and not n.names)]
+        return ast.unparse(tree) + "\n"
+    line = got.get("setup_line")
+    if line:
+        body = [n for n in tree.body if not (n.lineno <= line <= (n.end_lineno or n.lineno))]
+        if body and len(body) < len(tree.body):
+            tree.body = body
+            return ast.unparse(tree) + "\n"
+    return None
+
+
 def usable_setup(task, model, setup, probes):
-    """Check the setup and record the probes; one repair round if either fails. Returns (setup, probes, got)."""
-    for attempt in range(2):
+    """Check the setup and record the probes. Rule-breaking statements and statements that fail to run are
+    dropped one by one; the model is asked once to repair what is left. Returns (setup, probes, got)."""
+    repaired = False
+    for _attempt in range(6):
         setup, probes, lazy = lazify(setup, probes)
         if lazy:
             log(f"setup: module-level values built by calls made lazy: {lazy[:10]}")
+        setup = drop_bad_statements(task, setup)
         problems = setup_problems(task, setup)
         if not problems:
             got = record_probes(task, setup, probes)
             if "setup_error" not in got:
                 return setup, probes, got
+            fixed = fix_setup_error(setup, got)
+            if fixed and fixed != setup:
+                log(f"setup: removed what failed to run ({got['setup_error'][:160]})")
+                setup = fixed
+                continue
             complaint = "importing it fails with " + got["setup_error"]
         else:
             complaint = "; ".join(problems[:6])
         log(f"probe setup problem: {complaint[:300]}")
-        if attempt or model.blocked or time_left() < 500:
+        if repaired or model.blocked or time_left() < 500:
             break
+        repaired = True
         reply = model.chat(repair_setup_prompt(task, setup, complaint), max_tokens=6000)
         fixed, more = split_probe_text(reply)
         if fixed is None:
@@ -2100,7 +2476,7 @@ def usable_setup(task, model, setup, probes):
         if fixed is None:
             log(f"setup repair unusable: {response_head(reply)}")
             break
-        setup = fixed
+        setup = ensure_imports(task, fixed)
         if more:
             probes = more + [p for p in probes if p not in more]
     return setup, probes, None
@@ -2132,18 +2508,14 @@ def characterize(task, model, context, suite):
             break
         reply = model.chat(more_probes_prompt(task, setup, kept, survivors[:MAX_SURVIVORS_SHOWN], feedback),
                            max_tokens=7000)
-        add_setup, new = split_probe_text(reply)
-        new = [e for e in new if e not in kept]
-        if add_setup is None or not new:
-            log(f"probe round {round_no}: nothing new; reply starts: {response_head(reply, 400)}")
+        additions, new = split_reply(reply)
+        kept_set = set(kept)
+        new = [e for e in new if e not in kept_set]
+        if not new:
+            log(f"probe round {round_no}: nothing new ({reply_stats(reply)}); reply starts: "
+                f"{response_head(reply, 400)}")
             continue
-        merged = setup + ("\n\n" + add_setup if add_setup.strip() else "")
-        merged, new, lazy = lazify(merged, new)
-        if lazy:
-            log(f"probe round {round_no}: made lazy: {lazy[:10]}")
-        if setup_problems(task, merged):
-            log(f"probe round {round_no}: setup additions rejected")
-            continue
+        merged, new = merge_setup(task, setup, additions, new)
         # New probes go first so that the size cap never cuts the ones aimed at the undetected changes.
         got = record_probes(task, merged, new + kept)
         if "setup_error" in got:
@@ -2417,20 +2789,103 @@ def find_survivors(task, suite, limit):
     return survivors, tried
 
 
+def grader_like_run(task, suite):
+    """Run the suite once the way the grader does: as the user nobody, from a read-only copy of the suite and of
+    the package, with HOME and TMPDIR in a scratch directory and only the package on PYTHONPATH. Returns the
+    junit results, or None when this machine cannot run it that way."""
+    if os.geteuid() != 0 or not shutil.which("su") or not shutil.which("timeout") or not task.pkg_dir:
+        return None
+    tmp = tempfile.mkdtemp(prefix="rgrade_")
+    try:
+        os.chmod(tmp, 0o755)
+        work = os.path.join(tmp, "work")
+        for d in ("tmp", "out", "src"):
+            os.makedirs(os.path.join(work, d))
+        dest = os.path.join(work, "src", os.path.basename(task.pkg_dir))
+        if os.path.isdir(task.pkg_dir):
+            shutil.copytree(task.pkg_dir, dest, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+        else:
+            shutil.copy(task.pkg_dir, dest)
+        sdir = os.path.join(work, os.path.basename(task.suite_rel) or "regression_tests")
+        suite.copy_to(sdir)
+        for path in (os.path.join(work, "src"), sdir):
+            subprocess.run(["chmod", "-R", "a+rX,go-w", path], capture_output=True)
+        subprocess.run(["chown", "-R", "nobody", os.path.join(work, "tmp"), os.path.join(work, "out")],
+                       capture_output=True)
+        os.chmod(work, 0o755)
+        q = lambda x: "'" + x.replace("'", "'\\''") + "'"  # noqa: E731
+        cmd = (f"cd {q(work)} && HOME={q(work + '/tmp')} TMPDIR={q(work + '/tmp')} PYTHONHASHSEED=0 "
+               f"PYTHONDONTWRITEBYTECODE=1 PYTHONPATH={q(work + '/src')} {q(sys.executable)} -m pytest {q(sdir)} "
+               f"-q -p no:cacheprovider -c /dev/null --rootdir={q(work)} --junitxml={q(work + '/out/junit.xml')}")
+        p = subprocess.run(["timeout", "-k", "5", "60", "su", "-s", "/bin/bash", "nobody", "-c", cmd],
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=90)
+        if p.returncode not in (0, 1):
+            log(f"grader-like run: exit {p.returncode}: {p.stdout.decode('utf-8', 'replace')[-600:]}")
+            return None
+        return parse_junit(os.path.join(work, "out", "junit.xml"), {os.path.splitext(n)[0] for n in suite.files})
+    except Exception as e:
+        log("grader-like run not possible:", type(e).__name__, e)
+        return None
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def free_names(task, files):
+    """The patch may only add new files: a name already present in the suite directory gets a suffix."""
+    out = {}
+    for name in sorted(files):
+        final = name
+        n = 2
+        while os.path.exists(os.path.join(task.suite_dir, final)) or final in out:
+            stem, ext = os.path.splitext(name)
+            final = f"{stem}_{n}{ext}"
+            n += 1
+        if final != name:
+            if name == HANG_GUARD_NAME:
+                log("a conftest.py already exists in the suite directory; the hang guard is left out")
+                continue
+            log(f"{name} already exists in the suite directory; adding it as {final}")
+        out[final] = files[name]
+    return out
+
+
 def make_patch(task, suite):
+    """A git patch that adds the suite's files under the suite directory (the repository is never written)."""
     chunks = []
-    files = suite.all_files()
+    files = free_names(task, suite.all_files())
     for name in sorted(files):
         body = files[name]
         if not body.endswith("\n"):
             body += "\n"
         rel = os.path.join(task.suite_rel, name).replace(os.sep, "/")
-        lines = body.splitlines()
+        # Split on newlines only: str.splitlines() also breaks at form feeds and Unicode line separators,
+        # which would cut string literals in two in the applied file.
+        lines = body[:-1].split("\n")
         chunks.append(
             f"diff --git a/{rel} b/{rel}\nnew file mode 100644\n--- /dev/null\n+++ b/{rel}\n"
             f"@@ -0,0 +1,{len(lines)} @@\n" + "".join("+" + l + "\n" for l in lines)
         )
     return "".join(chunks)
+
+
+def patch_problem(task, patch):
+    """What the harness does next, `git apply --check` in the repository; returns its complaint or None."""
+    if not shutil.which("git") or not os.path.isdir(os.path.join(task.repo, ".git")):
+        return None
+    fd, path = tempfile.mkstemp(prefix="rpatch_", suffix=".diff")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(patch)
+        p = subprocess.run(["git", "apply", "--check", path], cwd=task.repo, stdout=subprocess.PIPE,
+                           stderr=subprocess.STDOUT, timeout=60)
+        return None if p.returncode == 0 else p.stdout.decode("utf-8", "replace")[:2000]
+    except Exception as e:
+        return f"could not run git apply --check: {e}"
+    finally:
+        try:
+            os.remove(path)
+        except OSError:
+            pass
 
 
 def fallback_suite(task):
@@ -2490,10 +2945,19 @@ def solve(statement):
     # Final checks on the complete suite.
     stabilise(task, suite, None, allow_repair=False)
     check_rewrites(task, suite)
+    graded = grader_like_run(task, suite)
+    if graded is not None:
+        bad = failing_ids(graded)
+        log(f"grader-like run: {len(graded)} tests, {len(bad)} failing")
+        if bad and len(bad) < len(graded):
+            suite.remove_tests(bad)
     if not suite.files:
         suite.files = fallback_suite(task)
-    suite.write()
-    return make_patch(task, suite)
+    patch = make_patch(task, suite)
+    problem = patch_problem(task, patch)
+    if problem:
+        log("patch check failed:", problem)
+    return patch
 
 
 def agent_main(input):

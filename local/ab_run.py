@@ -12,6 +12,7 @@ Needs OPENROUTER_API_KEY in the environment.
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -25,8 +26,10 @@ import agent  # noqa: E402
 def grade(task_dir, app, patch_path):
     p = subprocess.run([sys.executable, os.path.join(HERE, "verify.py"), task_dir, app, patch_path],
                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=1800)
-    last = p.stdout.strip().splitlines()[-1] if p.stdout.strip() else ""
-    return ("REWARD=1" in last), last
+    lines = p.stdout.strip().splitlines()
+    summary = next((l for l in lines if "REWARD=" in l), lines[-1] if lines else "")
+    cells = next((l for l in lines if l.startswith("cells:")), "")
+    return ("REWARD=1" in summary), (summary + " " + cells).strip()
 
 
 def fresh_suite_dir(app):
@@ -88,6 +91,11 @@ def main():
                     app = os.path.join(args.work, prob, "app")
                     statement = open(os.path.join(task_dir, "instruction.md")).read().replace("/app", app)
                     fresh_suite_dir(app)
+                    # The agent's time limit comes from the task, as in the sandbox ([agent] timeout_sec).
+                    toml = open(os.path.join(task_dir, "task.toml")).read()
+                    m = re.search(r"\[agent\][^\[]*?timeout_sec\s*=\s*([\d.]+)", toml, re.S)
+                    agent.AGENT_TIMEOUT = float(m.group(1)) if m else 1500.0
+                    os.environ["AGENT_TIMEOUT"] = str(agent.AGENT_TIMEOUT)
                     agent.START = time.time()
                     # Same margin as the agent keeps in production (it is killed at AGENT_TIMEOUT).
                     agent.DEADLINE = agent.START + max(120.0, agent.AGENT_TIMEOUT * 0.85 - 30.0)
