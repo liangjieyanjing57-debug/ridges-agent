@@ -1600,6 +1600,33 @@ def emit(obj):
     out.flush()
 
 
+_seen_lines = []
+_cover_root = spec.get("cover_root") or ""
+if _cover_root:
+    try:
+        _mon = sys.monitoring
+
+        def _on_line(code, line):
+            if code.co_filename.startswith(_cover_root):
+                _seen_lines.append((code.co_filename, line))
+            return _mon.DISABLE
+
+        _mon.use_tool_id(_mon.COVERAGE_ID, "recorder")
+        _mon.register_callback(_mon.COVERAGE_ID, _mon.events.LINE, _on_line)
+        _mon.set_events(_mon.COVERAGE_ID, _mon.events.LINE)
+    except Exception:
+        _cover_root = ""
+
+
+def emit_lines():
+    if _seen_lines:
+        by_file = {}
+        for name, line in _seen_lines:
+            by_file.setdefault(name, []).append(line)
+        _seen_lines.clear()
+        emit({"lines": by_file})
+
+
 try:
     signal.alarm(10)
     exec(compile(spec["setup"], "<setup>", "exec"), ns)
@@ -1645,6 +1672,7 @@ for expr in spec["probes"]:
     finally:
         _calm()
     emit(rec)
+    emit_lines()
 '''
 
 # Builtins and modules count only when named directly: jmespath.compile() or obj.open() are library API.
@@ -1870,7 +1898,7 @@ def setup_problems(task, setup):
 RECORD_CHUNK_SECONDS = 60  # a recorder process that runs longer is stopped; the probe it was on is skipped
 
 
-def _record_once(task, setup, probes, tag, first_path=None):
+def _record_once(task, setup, probes, tag, first_path=None, cover_root=None):
     """Evaluate probes on the current code in fresh processes; returns {'records': [...]} (one per probe, in
     order) or {'setup_error': ...}. Each record is written as soon as it exists, so a probe that hangs or kills
     the process costs only itself: the run resumes after it in a new process."""
@@ -1887,13 +1915,14 @@ def _record_once(task, setup, probes, tag, first_path=None):
                "PYTHONHASHSEED": "0", "PYTHONDONTWRITEBYTECODE": "1", "LANG": "C.UTF-8",
                "PYTHONPATH": os.pathsep.join(paths)}
         records = []
+        lines = {}
         pos = 0
         while pos < len(probes):
             chunk = probes[pos:pos + RECORD_CHUNK]
             spec = os.path.join(tmp, "spec.json")
             out = os.path.join(tmp, "out.jsonl")
             with open(spec, "w", encoding="utf-8") as fh:
-                json.dump({"setup": setup, "probes": chunk}, fh)
+                json.dump({"setup": setup, "probes": chunk, "cover_root": cover_root or ""}, fh)
             if os.path.exists(out):
                 os.remove(out)
             try:
@@ -1913,6 +1942,9 @@ def _record_once(task, setup, probes, tag, first_path=None):
                 pass
             if got and "setup_error" in got[0]:
                 return got[0]
+            for g in got:
+                for name, seen in (g.get("lines") or {}).items():
+                    lines.setdefault(name, set()).update(seen)
             got = [g for g in got if "expr" in g][:len(chunk)]
             records += got
             pos += len(got)
@@ -1920,9 +1952,55 @@ def _record_once(task, setup, probes, tag, first_path=None):
                 # The process stopped on chunk[len(got)]: skip that probe and carry on after it.
                 records.append({"expr": chunk[len(got)], "kind": "skip"})
                 pos += 1
-        return {"records": records}
+        return {"records": records, "lines": lines}
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+
+
+def lines_run(task, setup, probes):
+    """{real path of a package file: set of its line numbers} that the probes execute on the current code."""
+    if not task.pkg_dir or not probes:
+        return {}
+    root = os.path.realpath(task.pkg_dir)
+    got = _record_once(task, setup, probes, "cov", cover_root=root)
+    if "setup_error" in got:
+        return {}
+    return {os.path.realpath(k): v for k, v in (got.get("lines") or {}).items()}
+
+
+def site_span(source, site):
+    """(first line, last line, enclosing function name or None) of a mutation site in the real source."""
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return None
+    for k, node in enumerate(ast.walk(tree)):
+        if k == site[0]:
+            first = getattr(node, "lineno", None)
+            if first is None:
+                return None
+            return first, getattr(node, "end_lineno", None) or first, _owner(_func_ranges(tree), first)
+    return None
+
+
+def function_source(source, line, limit=70):
+    """The innermost function around line, with that line marked by '>>', at most limit lines."""
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return ""
+    best = None
+    for a, b, _name in _func_ranges(tree):
+        if a <= line <= b and (best is None or a >= best[0]):
+            best = (a, b)
+    if best is None:
+        return ""
+    rows = source.split("\n")
+    a, b = best
+    if b - a + 1 > limit:
+        a = max(best[0], line - limit // 2)
+        b = min(best[1], a + limit - 1)
+    return "\n".join((">> " if i == line else "   ") + rows[i - 1] for i in range(a, b + 1) if i - 1 < len(rows))
 
 
 def record_probes(task, setup, probes):
@@ -2219,6 +2297,54 @@ def area_probes_prompt(task, context, setup, area, areas, number):
     ]
 
 
+def edge_probes_prompt(task, context, setup, probes):
+    sample = "\n".join(probes[:: max(1, len(probes) // 80)][:80])
+    return [
+        {"role": "system", "content": SYSTEM_PROBES},
+        {"role": "user", "content": (
+            f"TASK STATEMENT:\n{task.statement}\n\n"
+            f"REPOSITORY MATERIAL:\n{context}\n\n"
+            f"SETUP (fixed; every name below is available to the probes):\n```python\n{setup}\n```\n\n"
+            f"SAMPLE OF THE PROBES ALREADY WRITTEN:\n{sample}\n\n"
+            "The probes so far follow normal use. Small bugs hide where normal use never goes. Read the code in "
+            "scope and write probes for these, across every public function, class and method in scope:\n"
+            "1. Every `raise` in the code in scope: find the arguments that trigger it (wrong lengths, invalid "
+            "values, unknown keyword arguments, wrong types, missing items) and write a probe that makes it raise.\n"
+            "2. Sizes: empty inputs, exactly one item, two items; zero, one, negative, very large numbers.\n"
+            "3. Defaults: call functions and build objects with their default arguments only. For objects, record "
+            "their public attributes with attrs_of(obj), which is already in the setup.\n"
+            "4. Boundaries: for each comparison or threshold in the code, values exactly at it, one below and one "
+            "above.\n"
+            "5. Character and type edges: underscores, hyphens, apostrophes, unicode letters, whitespace-only text; "
+            "floats where ints are usual and the reverse; True/False next to 1/0; None where allowed.\n"
+            "6. Combinations: several options together, nested inputs, operators inside grouping, the same object "
+            "used twice in one input.\n"
+            "Write 100 to 200 probes that the sample above does not already cover. Check each call against the "
+            "signatures in the repository material. First a ```python block with any helpers you need (start every "
+            "new name with e_, follow the setup rules; leave it empty if none), then one ```probes block: one "
+            "complete expression per line. No other text.")},
+    ]
+
+
+ATTRS_HELPER = """
+
+def attrs_of(obj):
+    \"\"\"Public plain attributes of an object: numbers, text, booleans, None, and lists or tuples of them.\"\"\"
+    plain = (int, float, str, bool, type(None))
+    try:
+        items = sorted(vars(obj).items())
+    except TypeError:
+        return {}
+    out = {}
+    for name, value in items:
+        if name.startswith("_"):
+            continue
+        if isinstance(value, plain) or (isinstance(value, (list, tuple)) and all(isinstance(v, plain) for v in value)):
+            out[name] = value
+    return out
+"""
+
+
 SETUP_MAX_LINES = 160    # a longer setup is cut back to its leading statements before the probes are written
 PROBES_WANTED = 150      # fewer probes than this from the probe call triggers one top-up call
 PROBE_LANGS = ("probes", "probe", "text", "txt", "plaintext")
@@ -2470,6 +2596,8 @@ def generate_probes(task, model, context):
         log(f"setup cut from {len(setup.splitlines())} to {len(capped.splitlines())} lines")
         setup = capped
     setup = ensure_imports(task, setup)
+    if "def attrs_of(" not in setup:
+        setup = setup.rstrip("\n") + "\n" + ATTRS_HELPER
     # A model that ignores "setup only" may already have written probes; keep them.
     early = [b for lang, b in PROBE_BLOCK_RE.findall(reply or "") if lang.lower() in PROBE_LANGS]
     probes = _probe_lines("\n".join(early).split("\n")) if early else []
@@ -2480,6 +2608,7 @@ def generate_probes(task, model, context):
         probes += more
         log(f"probes from areas: {len(probes)}; setup now {len(setup.splitlines())} lines")
         if probes:
+            setup, probes = edge_probes(task, model, context, setup, probes)
             return setup, probes
     reply = model.chat(probes_prompt(task, context, setup), max_tokens=14000)
     known = set(probes)
@@ -2498,6 +2627,22 @@ def generate_probes(task, model, context):
         log(f"probes unusable; reply starts: {response_head(reply, 600)}")
         return None, []
     return setup, probes
+
+
+def edge_probes(task, model, context, setup, probes):
+    """One call for probes that leave normal use: error paths, sizes, defaults, boundaries, odd characters."""
+    if model.blocked or time_left() < AREA_TIME_RESERVE:
+        return setup, probes
+    reply = model.chat(edge_probes_prompt(task, context, setup, probes), max_tokens=AREA_TOKENS + 2000)
+    additions, got = split_reply(reply)
+    known = set(probes)
+    got = [p for p in got if p not in known]
+    setup, got = merge_setup(task, setup, additions, got)
+    got = [p for p in got if p not in known]
+    log(f"edge probes: {len(got)} ({reply_stats(reply)}, finish={model.last_finish})")
+    if len(got) < AREA_MIN_PROBES and reply:
+        log(f"edge reply starts: {reply[:300]!r}")
+    return setup, probes + got
 
 
 def raised_feedback(raised, added):
@@ -2805,8 +2950,33 @@ def characterize(task, model, context, suite):
         survivors, _tried = find_survivor_mutants(task, suite, MAX_MUTANTS)
         if not survivors:
             break
-        alive = survivors[:MAX_SURVIVORS_SHOWN]
         notes = {}
+        ran = lines_run(task, setup, kept)
+        reached, unreached = [], []
+        for a in survivors:
+            span = a.get("span")
+            if not ran or not span:
+                reached.append(a)
+                continue
+            seen = ran.get(os.path.realpath(a["path"]), set())
+            if any(line in seen for line in range(span[0], span[1] + 1)):
+                reached.append(a)
+                notes[a["diff"]] = ("A current probe already runs this line, but no recorded result changed: "
+                                    "use inputs for which the edit changes the outcome (exact boundary values, "
+                                    "empty or one-item inputs, error paths, values that make the edited "
+                                    "expression differ) and record that outcome.")
+            else:
+                unreached.append(a)
+                where = f"line {span[0]}" + (f" in {span[2]}()" if span[2] else "")
+                code = function_source(a.get("source") or "", span[0])
+                notes[a["diff"]] = (f"No current probe runs this line ({where}). First make it run: work out "
+                                    "which public call, with which arguments, reaches it, then make its effect "
+                                    "visible in the recorded result."
+                                    + (f" The function, with the line marked >>:\n```python\n{code}\n```"
+                                       if code else ""))
+        if ran:
+            log(f"reach check: {len(unreached)} of {len(survivors)} undetected changes sit on lines no probe runs")
+        alive = (unreached + reached)[:MAX_SURVIVORS_SHOWN]
         # Up to two tries per round: each try's probes are run on every shown change at once, and the changes
         # they still miss go back to the model with what the probes returned.
         for attempt in range(2):
@@ -2845,9 +3015,10 @@ def characterize(task, model, context, suite):
                     continue
                 shown = [(e, original[e].get("value") if original[e].get("kind") == "ok" else
                           f"raises {original[e].get('exc')}") for e in mine[:4]]
-                notes[a["diff"]] = ("Still not detected. These probes gave the same result on both versions: "
-                                    + "; ".join(f"`{e[:120]}` -> {str(v)[:80]}" for e, v in shown)
-                                    if shown else "Still not detected; no probe was written for it.")
+                still_note = ("Still not detected. These probes gave the same result on both versions: "
+                              + "; ".join(f"`{e[:120]}` -> {str(v)[:80]}" for e, v in shown)
+                              if shown else "Still not detected; no probe was written for it.")
+                notes[a["diff"]] = (notes.get(a["diff"], "") + "\n" + still_note).strip()
                 still.append(a)
             log(f"probe round {round_no}.{attempt}: recorded tests now {len(kept)}; "
                 f"{len(alive) - len(still)} of {len(alive)} shown changes now detected")
@@ -3149,8 +3320,9 @@ def find_survivor_mutants(task, suite, limit):
             if rc == "timeout":
                 continue
             if res is not None and not failing_ids(res) and rc == 0:
+                span = site_span(src, site)
                 survivors.append({"diff": mutant_diff(rt_cache[path], mutated, os.path.relpath(path, task.repo)),
-                                  "path": path, "mutated": mutated})
+                                  "path": path, "mutated": mutated, "span": span, "source": src})
         finally:
             shutil.rmtree(vsrc, ignore_errors=True)
     log(f"mutation check: tried={tried} undetected={len(survivors)}")

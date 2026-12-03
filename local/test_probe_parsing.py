@@ -98,7 +98,8 @@ many = [f"slugify('w{i}')" for i in range(200)]
 m = FakeModel(["```python\nfrom textkit import slugify\n```", "no plan here", "```probes\n" + "\n".join(many) + "\n```"])
 setup, probes = agent.generate_probes(Task(), m, "CONTEXT")
 check("fallback: setup, plan, probe call", len(m.prompts) == 3, len(m.prompts))
-check("setup and probes returned", setup == "from textkit import slugify" and probes == many, (setup, len(probes)))
+check("setup and probes returned", setup.startswith("from textkit import slugify\n") and "def attrs_of(" in setup
+      and probes == many, (setup, len(probes)))
 check("probe call shows the setup", "from textkit import slugify" in m.prompts[2] and "step 2 of 2" in m.prompts[2])
 
 # 7b. area plan -> one call per area, probes kept in area order, blocks closed early and prose between them
@@ -112,7 +113,8 @@ check("areas parsed from varied list styles", agent.parse_areas(plan) == ["slugs
       "options | slugify(sep=...) | separators", "errors | x | y"], agent.parse_areas(plan))
 check("probes gathered across areas in order",
       probes == ["slugify('a')", "slugify('b')", "slugify('c', sep='_')", "slugify(None)"], probes)
-check("no single probe call after areas", len(m.prompts) == 2, len(m.prompts))
+check("after areas: one edge call, no single probe call",
+      len(m.prompts) == 3 and "normal use never goes" in m.prompts[2], len(m.prompts))
 
 # 8. few probes -> one top-up call; duplicates dropped
 m = FakeModel(["```python\nfrom textkit import slugify\n```", "", "```probes\nslugify('a')\nslugify('b')\n```",
