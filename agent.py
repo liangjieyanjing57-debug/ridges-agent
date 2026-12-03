@@ -559,6 +559,9 @@ def context_sources(task):
 def build_context(task):
     parts = []
     task.api = api_summary(task)
+    NAMES_OK["compile"] = bool(re.search(r"^compile\(", task.api or "", re.M))
+    if NAMES_OK["compile"]:
+        log("the package exports compile(): a bare compile( names it, so it is allowed")
     if task.api:
         parts.append(f"### PUBLIC API of `{import_module_of(task)}` (names and signatures read from the installed "
                      f"code; call things exactly like this)\n```\n{task.api}\n```\n")
@@ -1681,6 +1684,20 @@ PROBE_FORBIDDEN = re.compile(
     r"(?<![\w.])_[A-Za-z]|\._[A-Za-z]|__\w+__|(?<![\w.])import\b|(?<![\w.])(?:open|exec|eval|compile|repr|id|"
     r"hash|globals|locals|vars|getattr|setattr|delattr|input|print|breakpoint)\s*\(|(?<![\w.])(?:os|sys|time|"
     r"inspect|subprocess|socket|shutil|pathlib|tempfile|threading|random)\.")
+# Set when the package under test exports its own compile() (jmespath does): a bare compile( then names that
+# function, brought in by "from <package> import *", not Python's builtin.
+NAMES_OK = {"compile": False}
+
+
+def forbidden_hit(pattern, text):
+    """First forbidden piece of text, ignoring a bare compile( when the package exports compile."""
+    for hit in pattern.finditer(text):
+        if NAMES_OK["compile"] and re.fullmatch(r"compile\s*\(", hit.group(0)):
+            continue
+        return hit
+    return None
+
+
 SETUP_FORBIDDEN = re.compile(
     r"(?<![\w.])(?:open|exec|eval|compile|input|print|breakpoint|__import__)\s*\(|"
     r"(?<![\w.])os\.(?:environ|system|remove|unlink|getcwd|popen)|(?<![\w.])sys\.(?:argv|path|modules|exit|std)|"
@@ -1772,7 +1789,7 @@ def _probe_lines(lines):
             continue
         if s in seen or len(s) > 400 or "\n" in s:
             continue
-        if isinstance(node, ast.Constant) or PROBE_FORBIDDEN.search(code_only(s)):
+        if isinstance(node, ast.Constant) or forbidden_hit(PROBE_FORBIDDEN, code_only(s)):
             continue
         seen.add(s)
         probes.append(s)
@@ -1867,7 +1884,7 @@ def setup_problems(task, setup):
     except SyntaxError as exc:
         return [f"setup does not parse: {exc}"]
     problems = []
-    bad = SETUP_FORBIDDEN.search(code_only(setup))
+    bad = forbidden_hit(SETUP_FORBIDDEN, code_only(setup))
     if bad:
         problems.append(f"setup uses {bad.group(0).strip()!r}, and files, the environment, printing, sleeping "
                         "and introspection are not allowed")
@@ -2319,10 +2336,10 @@ def edge_probes_prompt(task, context, setup, probes):
             "floats where ints are usual and the reverse; True/False next to 1/0; None where allowed.\n"
             "6. Combinations: several options together, nested inputs, operators inside grouping, the same object "
             "used twice in one input.\n"
-            "Write 100 to 200 probes that the sample above does not already cover. Check each call against the "
-            "signatures in the repository material. First a ```python block with any helpers you need (start every "
-            "new name with e_, follow the setup rules; leave it empty if none), then one ```probes block: one "
-            "complete expression per line. No other text.")},
+            "Write 60 to 150 probes that the sample above does not already cover. Check each call against the "
+            "signatures in the repository material. Write NO helper functions: use only the names in the setup "
+            "and the public API, with literal arguments. Reply with one ```probes block: one complete expression "
+            "per line, nothing else.")},
     ]
 
 
@@ -2429,15 +2446,16 @@ def probes_by_area(task, model, context, setup, areas, known):
 
 
 def helper_calls(additions, number):
-    """Calls to the area's own argument-free helpers (a{number}_...), as probe lines: such a helper usually
-    runs one scenario and returns its result."""
+    """Calls to the area's own argument-free helpers (a{number}_..., or e_... when number is "e"), as probe
+    lines: such a helper usually runs one scenario and returns its result."""
     try:
         nodes = ast.parse(additions or "").body
     except SyntaxError:
         return []
     out = []
     for node in nodes:
-        if not isinstance(node, (ast.FunctionDef,)) or not node.name.startswith(f"a{number}_"):
+        prefix = "e_" if number == "e" else f"a{number}_"
+        if not isinstance(node, (ast.FunctionDef,)) or not node.name.startswith(prefix):
             continue
         a = node.args
         if a.posonlyargs or a.args or a.vararg or a.kwonlyargs or a.kwarg:
@@ -2509,8 +2527,8 @@ def split_reply(reply):
 
 
 def merge_setup(task, setup, additions, probes):
-    """Append helper code to the setup. A statement that breaks the setup rules is dropped on its own (the rest
-    is kept); values built by calls become lazy. Returns (setup, probes)."""
+    """Append helper code to the setup. A statement that breaks the setup rules, or does not compile, is dropped on
+    its own (the rest is kept); values built by calls become lazy. Returns (setup, probes)."""
     if not additions or not additions.strip():
         return setup, probes
     try:
@@ -2520,6 +2538,11 @@ def merge_setup(task, setup, additions, probes):
     kept = []
     for node in nodes:
         src = ast.unparse(node)
+        try:
+            compile(src, "<setup>", "exec")
+        except SyntaxError as exc:
+            log(f"setup addition dropped (does not compile: {exc.msg}): {src.splitlines()[0][:100]}")
+            continue
         lazy_src, _unused, _names = lazify(src, [])
         problems = setup_problems(task, lazy_src)
         if problems:
@@ -2528,13 +2551,38 @@ def merge_setup(task, setup, additions, probes):
         kept.append(src)
     if not kept:
         return setup, probes
-    merged = setup.rstrip() + "\n\n" + "\n\n".join(kept) + "\n"
-    merged, probes, lazy = lazify(merged, probes)
-    if lazy:
-        log(f"setup additions made lazy: {lazy[:10]}")
+    merged, out, lazy = lazify(setup.rstrip() + "\n\n" + "\n\n".join(kept) + "\n", probes)
+    problems = setup_problems(task, merged)
+    if not problems:
+        if lazy:
+            log(f"setup additions made lazy: {lazy[:10]}")
+        return merged, out
+    # Something only fails together with the rest: add the statements one at a time instead.
+    base_problems = setup_problems(task, setup)
+    if base_problems:
+        repaired = drop_bad_statements(task, setup)
+        if setup_problems(task, repaired):
+            log(f"setup already breaks a rule before merging ({base_problems[0][:100]}); additions kept apart")
+            return setup, probes
+        log(f"setup broke a rule before merging ({base_problems[0][:100]}); dropped the statements that break it")
+        setup = repaired
+    log(f"merged setup breaks a rule ({problems[0][:100]}); adding statements one at a time")
+    current = setup.rstrip()
+    added = 0
+    for src in kept:
+        trial, _unused, _lazy = lazify(current + "\n\n" + src + "\n", [])
+        problems = setup_problems(task, trial)
+        if problems:
+            log(f"setup addition dropped (with the rest: {problems[0][:80]}): {src.splitlines()[0][:100]}")
+            continue
+        current = current + "\n\n" + src
+        added += 1
+    if not added:
+        return setup, probes
+    merged, out, lazy = lazify(current + "\n", probes)
     if setup_problems(task, merged):
         return setup, probes
-    return merged, probes
+    return merged, out
 
 
 def import_module_of(task):
@@ -2633,12 +2681,14 @@ def edge_probes(task, model, context, setup, probes):
     """One call for probes that leave normal use: error paths, sizes, defaults, boundaries, odd characters."""
     if model.blocked or time_left() < AREA_TIME_RESERVE:
         return setup, probes
-    reply = model.chat(edge_probes_prompt(task, context, setup, probes), max_tokens=AREA_TOKENS + 2000)
+    reply = model.chat(edge_probes_prompt(task, context, setup, probes), max_tokens=AREA_TOKENS)
     additions, got = split_reply(reply)
     known = set(probes)
     got = [p for p in got if p not in known]
     setup, got = merge_setup(task, setup, additions, got)
     got = [p for p in got if p not in known]
+    if len(got) < AREA_MIN_PROBES:
+        got += [c for c in helper_calls(additions, "e") if c not in known and c not in got]
     log(f"edge probes: {len(got)} ({reply_stats(reply)}, finish={model.last_finish})")
     if len(got) < AREA_MIN_PROBES and reply:
         log(f"edge reply starts: {reply[:300]!r}")
@@ -2995,6 +3045,16 @@ def characterize(task, model, context, suite):
             merged, new = merge_setup(task, setup, additions, new)
             # New probes go first so that the size cap never cuts the ones aimed at the undetected changes.
             got = record_probes(task, merged, new + kept)
+            for _fix in range(4):
+                if "setup_error" not in got:
+                    break
+                fixed = fix_setup_error(merged, got)
+                if not fixed or fixed == merged:
+                    break
+                log(f"probe round {round_no}.{attempt}: setup failed ({got['setup_error'][:120]}); "
+                    "dropped what failed")
+                merged = fixed
+                got = record_probes(task, merged, new + kept)
             if "setup_error" in got:
                 log(f"probe round {round_no}.{attempt}: setup failed:", got["setup_error"])
                 continue
