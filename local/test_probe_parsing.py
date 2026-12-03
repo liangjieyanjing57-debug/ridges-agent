@@ -342,6 +342,27 @@ patch = agent.make_patch(T6(), s6)
 check("patch renames a file that already exists", "b/regression_tests/test_a_2.py" in patch and "b/regression_tests/conftest.py" in patch)
 check("patch keeps unicode line separators inside lines", "+S = 'a\u2028b\x0cc'\n" in patch)
 
+# 22. which change each probe was written for, from '# change N' lines
+labels = agent.probe_labels("```probes\n# change 1\nf(1)\nf( 2 )\n# Change 2: the default\ng()\n```")
+check("probe_labels maps probes to their change", labels == {"f(1)": 1, "f(2)": 1, "g()": 2}, labels)
+
+# 23. probes run on a changed copy tell the change apart (or not)
+import shutil as _sh
+fx = _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "fixtures")
+work = tempfile.mkdtemp()
+_sh.copytree(_os.path.join(fx, "fakelib"), _os.path.join(work, "fakelib"))
+class T7:
+    src_root = work
+    pkg_dir = _os.path.join(work, "fakelib")
+    repo = work
+    pkg = "fakelib"
+src = open(_os.path.join(work, "fakelib", "__init__.py")).read()
+mut = {"path": _os.path.join(work, "fakelib", "__init__.py"), "mutated": src.replace("return x * 2", "return x * 3")}
+setup7 = "from fakelib import ok\n"
+orig7 = {r["expr"]: r for r in agent._record_once(T7(), setup7, ["ok(1)", "ok(0)"], "o")["records"]}
+check("a probe whose result changes detects the change", agent.detects_change(T7(), setup7, ["ok(0)", "ok(1)"], mut, orig7))
+check("a probe whose result does not change does not", not agent.detects_change(T7(), setup7, ["ok(0)"], mut, orig7))
+
 print()
 print("\n".join(LOG[-12:]))
 print()

@@ -63,7 +63,7 @@ MODELS = [
 ]
 
 REPEAT_RUNS = 3          # runs of the suite on the current code per stability check
-MAX_MUTANTS = 40         # small code changes tried per improvement round
+MAX_MUTANTS = 60         # small code changes tried per round (fewer when time is short)
 MAX_SURVIVORS_SHOWN = 10 # undetected changes shown to the model per round
 IMPROVE_ROUNDS = 2
 CONTEXT_CHARS = 150_000  # source + docs + examples sent to the model
@@ -321,6 +321,7 @@ class Model:
 
 class Task:
     def __init__(self, statement):
+        self.api = ""  # public names and signatures, filled in by build_context
         self.statement = statement
         self.repo = self._find_repo()
         self.suite_rel = self._find_suite_dir()
@@ -432,6 +433,103 @@ def _defined_names(path):
     return names
 
 
+API_DUMP_SRC = r'''
+import enum, importlib, inspect, re, sys
+mod = importlib.import_module(sys.argv[1])
+pkg = sys.argv[1].split(".")[0]
+exported = getattr(mod, "__all__", None)
+names = list(exported or [n for n in dir(mod) if not n.startswith("_")])
+
+
+def ours(obj):
+    """Defined by the package (names a module merely imported from elsewhere are left out)."""
+    if exported:
+        return True
+    owner = getattr(obj, "__module__", None) if (inspect.isclass(obj) or inspect.isroutine(obj)) else \
+        type(obj).__module__
+    return owner is None or str(owner).split(".")[0] == pkg or type(obj).__module__ == "functools"
+SPECIAL = ("__call__", "__iter__", "__next__", "__len__", "__contains__", "__getitem__", "__enter__", "__exit__",
+           "__eq__", "__or__", "__and__", "__add__", "__invert__")
+
+
+def sig(obj):
+    try:
+        sg = inspect.signature(obj)
+        sg = sg.replace(parameters=[p.replace(annotation=p.empty) for p in sg.parameters.values()],
+                        return_annotation=sg.empty)
+        return re.sub(r" at 0x[0-9a-f]+", "", str(sg))
+    except (TypeError, ValueError):
+        return "(...)"
+
+
+def members(cls):
+    out = []
+    for m in sorted(dir(cls)):
+        if m.startswith("_") and m not in SPECIAL:
+            continue
+        try:
+            v = inspect.getattr_static(cls, m)
+        except AttributeError:
+            continue
+        if isinstance(v, property):
+            out.append(m)
+        elif isinstance(v, (staticmethod, classmethod)) or inspect.isfunction(v):
+            try:
+                out.append(m + sig(getattr(cls, m)))
+            except Exception:
+                out.append(m + "(...)")
+    return out
+
+
+lines = []
+for n in names:
+    try:
+        obj = getattr(mod, n)
+    except AttributeError:
+        continue
+    if inspect.ismodule(obj) or not ours(obj):
+        continue
+    if inspect.isclass(obj):
+        bases = ", ".join(b.__name__ for b in obj.__bases__ if b is not object)
+        if issubclass(obj, enum.Enum):
+            lines.append(f"class {n}({bases}): members " + ", ".join(m.name for m in obj)[:600])
+        else:
+            lines.append(f"class {n}({bases}){sig(obj)}: " + "; ".join(members(obj)[:30]))
+    elif inspect.isfunction(obj) or inspect.isbuiltin(obj):
+        lines.append(f"def {n}{sig(obj)}")
+    elif callable(obj):
+        lines.append(f"{n} = {type(obj).__name__}(...) instance, called as {n}{sig(obj)}; methods: "
+                     + "; ".join(members(type(obj))[:20]))
+    else:
+        r = re.sub(r" at 0x[0-9a-f]+", "", repr(obj))
+        lines.append(f"{n} = {r}" if len(r) <= 80 else f"{n}: {type(obj).__name__}")
+print("\n".join(lines))
+'''
+
+
+def api_summary(task):
+    """The public names of the module the statement says to import from, with their real signatures, read from
+    the installed code (models guess signatures: a third of textdistance probes called with wrong arguments)."""
+    mod = import_module_of(task)
+    if not mod:
+        return ""
+    paths = [task.src_root] + [p for p in (os.environ.get("PYTHONPATH") or "").split(os.pathsep)
+                               if p and p != task.src_root]
+    env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "PYTHONPATH": os.pathsep.join(paths),
+           "PYTHONDONTWRITEBYTECODE": "1", "PYTHONHASHSEED": "0", "LANG": "C.UTF-8", "HOME": tempfile.gettempdir()}
+    try:
+        p = subprocess.run([sys.executable, "-c", API_DUMP_SRC, mod], env=env, cwd=tempfile.gettempdir(),
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
+    except Exception as e:
+        log("api summary failed:", e)
+        return ""
+    out = p.stdout.decode("utf-8", "replace").strip()
+    if p.returncode != 0 or not out:
+        log("api summary failed:", p.stderr.decode("utf-8", "replace")[-300:])
+        return ""
+    return out[:12_000]
+
+
 def context_sources(task):
     """Source files to show, most useful first: the package's public face (__init__), the files the statement
     names, then other package modules that define names in scope (exception classes, enums, helpers)."""
@@ -460,7 +558,11 @@ def context_sources(task):
 
 def build_context(task):
     parts = []
-    budget = CONTEXT_CHARS - 50_000  # sources first; docs and examples get the rest
+    task.api = api_summary(task)
+    if task.api:
+        parts.append(f"### PUBLIC API of `{import_module_of(task)}` (names and signatures read from the installed "
+                     f"code; call things exactly like this)\n```\n{task.api}\n```\n")
+    budget = CONTEXT_CHARS - 50_000 - len(task.api)  # sources first; docs and examples get the rest
     for t in context_sources(task):
         if budget <= 0:
             break
@@ -578,7 +680,10 @@ def parse_files(text):
 # Written next to every suite. A change that makes the code loop forever would otherwise hang the whole run
 # until the grader's time limit, and a run that times out does not count as catching the change.
 HANG_GUARD_NAME = "conftest.py"
-HANG_GUARD = """import signal
+HANG_GUARD = """import os
+import signal
+import sys
+import sysconfig
 import time
 
 import pytest
@@ -590,6 +695,9 @@ MAX_HANGS = 2
 # once so that the run still ends, with failures, inside the limit.
 SESSION_SECONDS = 50
 _STARTED = time.monotonic()
+_HERE = os.path.abspath(__file__)
+_SHARED = tuple(os.path.abspath(p) + os.sep for p in {sysconfig.get_paths()[k] for k in ("stdlib", "platstdlib",
+                                                                                       "purelib", "platlib")})
 
 
 class SuiteTestHung(BaseException):
@@ -598,12 +706,47 @@ class SuiteTestHung(BaseException):
 
 
 _hangs = []
+_stopping = []
+
+
+def _own_code(frame):
+    name = frame.f_code.co_filename
+    return name != _HERE and not name.startswith(_SHARED) and not name.startswith("<frozen")
+
+
+def _tracer(frame, event, arg):
+    # After an overrun every line of the code under test or of the test raises again, so even a loop that
+    # catches BaseException cannot go on: the exception leaves from inside its own handler.
+    if _stopping and event == "line" and _own_code(frame):
+        raise SuiteTestHung(f"test ran for more than {LIMIT_SECONDS} seconds")
+    return _tracer
 
 
 def _on_alarm(signum, frame):
     _hangs.append(1)
+    _stopping.append(1)
+    sys.settrace(_tracer)
+    f = frame
+    while f is not None:
+        f.f_trace = _tracer
+        f.f_trace_lines = True
+        f = f.f_back
     signal.alarm(1)
     raise SuiteTestHung(f"test ran for more than {LIMIT_SECONDS} seconds")
+
+
+def _calm():
+    signal.alarm(0)
+    _stopping.clear()
+    sys.settrace(None)
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_pyfunc_call(pyfuncitem):
+    try:
+        return (yield)
+    finally:
+        _calm()  # before pytest builds its report, so no report code runs under the tracer
 
 
 @pytest.fixture(autouse=True)
@@ -620,7 +763,7 @@ def _limit_test_time():
     try:
         yield
     finally:
-        signal.alarm(0)
+        _calm()
         signal.signal(signal.SIGALRM, previous)
 """
 
@@ -1373,9 +1516,38 @@ class ProbeTimeout(BaseException):
     pass
 
 
+import os, sysconfig
+_HERE = os.path.abspath(__file__)
+_SHARED = tuple(os.path.abspath(p) + os.sep for p in {sysconfig.get_paths()[k] for k in ("stdlib", "platstdlib",
+                                                                                       "purelib", "platlib")})
+_stopping = []
+
+
+def _tracer(frame, event, arg):
+    # After a timeout every line of library or probe code raises again, so even a loop that catches
+    # BaseException cannot go on.
+    name = frame.f_code.co_filename
+    if _stopping and event == "line" and name != _HERE and not name.startswith(_SHARED):
+        raise ProbeTimeout()
+    return _tracer
+
+
 def _alarm(signum, frame):
-    signal.alarm(1)  # keep interrupting code that swallows even BaseException
+    _stopping.append(1)
+    sys.settrace(_tracer)
+    f = frame
+    while f is not None:
+        f.f_trace = _tracer
+        f.f_trace_lines = True
+        f = f.f_back
+    signal.alarm(1)
     raise ProbeTimeout()
+
+
+def _calm():
+    signal.alarm(0)
+    _stopping.clear()
+    sys.settrace(None)
 
 
 signal.signal(signal.SIGALRM, _alarm)
@@ -1430,7 +1602,7 @@ for expr in spec["probes"]:
             except BaseException:
                 rec["msg"] = ""
     finally:
-        signal.alarm(0)
+        _calm()
     emit(rec)
 '''
 
@@ -1657,7 +1829,7 @@ def setup_problems(task, setup):
 RECORD_CHUNK_SECONDS = 60  # a recorder process that runs longer is stopped; the probe it was on is skipped
 
 
-def _record_once(task, setup, probes, tag):
+def _record_once(task, setup, probes, tag, first_path=None):
     """Evaluate probes on the current code in fresh processes; returns {'records': [...]} (one per probe, in
     order) or {'setup_error': ...}. Each record is written as soon as it exists, so a probe that hangs or kills
     the process costs only itself: the run resumes after it in a new process."""
@@ -1666,8 +1838,8 @@ def _record_once(task, setup, probes, tag):
         script = os.path.join(tmp, "recorder.py")
         with open(script, "w", encoding="utf-8") as fh:
             fh.write("ENCODER = %r\n" % ENCODER_SRC + RECORDER_SRC)
-        paths = [task.src_root] + [p for p in (os.environ.get("PYTHONPATH") or "").split(os.pathsep)
-                                   if p and p != task.src_root]
+        paths = ([first_path] if first_path else []) + [task.src_root] + [
+            p for p in (os.environ.get("PYTHONPATH") or "").split(os.pathsep) if p and p != task.src_root]
         home = os.path.join(tmp, "home")
         os.makedirs(home)
         env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": home, "TMPDIR": home,
@@ -2229,14 +2401,17 @@ def raised_feedback(raised, added):
             "(check the repository material); probes that deliberately test errors are fine.\n\n")
 
 
-def more_probes_prompt(task, setup, exprs, survivors, feedback=""):
+def more_probes_prompt(task, setup, exprs, survivors, feedback="", notes=None):
     sample = "\n".join(exprs[:: max(1, len(exprs) // 120)][:120])
-    changes = "\n\n".join(f"Change {i + 1}:\n```diff\n{d}\n```" for i, d in enumerate(survivors))
+    notes = notes or {}
+    changes = "\n\n".join(f"Change {i + 1}:\n```diff\n{d}\n```" + (f"\n{notes[d]}" if d in notes else "")
+                          for i, d in enumerate(survivors))
     return [
         {"role": "system", "content": SYSTEM_PROBES},
         {"role": "user", "content": (
             f"TASK STATEMENT:\n{task.statement}\n\n"
-            f"CURRENT SETUP:\n```python\n{setup}\n```\n\n"
+            + (f"PUBLIC API (real signatures):\n```\n{task.api}\n```\n\n" if getattr(task, "api", "") else "")
+            + f"CURRENT SETUP:\n```python\n{setup}\n```\n\n"
             f"SAMPLE OF CURRENT PROBES:\n{sample}\n\n"
             f"{feedback}"
             "I made each small edit below to a scratch copy of the code, and every recorded result stayed the "
@@ -2244,10 +2419,13 @@ def more_probes_prompt(task, setup, exprs, survivors, feedback=""):
             f"{changes}\n\n"
             "For each edit that changes observable behaviour within the scope of the statement, work out which "
             "inputs make the edited line produce a different observable result, and write probes for them "
-            "(several per edit, varying the inputs). Skip edits in excluded areas. Output only the additions, "
+            "(several per edit, varying the inputs). Each probe is run on both versions of the code and counts "
+            "only if its result differs, so trace the edited line by hand: which argument values reach it, and "
+            "what comes out with and without the edit. Skip edits in excluded areas. Output only the additions, "
             "in the same two-block format: a ```python block with any new data or helpers (it is appended to "
             "the current setup, so do not redefine existing names; leave it empty if nothing is needed), then "
-            "a ```probes block with the new probes.")},
+            "a ```probes block with the new probes, where each group starts with a comment line naming its "
+            "edit, like `# change 2`.")},
     ]
 
 
@@ -2270,7 +2448,8 @@ def fix_probes_prompt(task, setup, failing):
         {"role": "system", "content": SYSTEM_PROBES},
         {"role": "user", "content": (
             f"TASK STATEMENT:\n{task.statement}\n\n"
-            f"CURRENT SETUP:\n```python\n{setup}\n```\n\n"
+            + (f"PUBLIC API (real signatures):\n```\n{task.api}\n```\n\n" if getattr(task, "api", "") else "")
+            + f"CURRENT SETUP:\n```python\n{setup}\n```\n\n"
             "These probes raised on the current, correct code. Most look like mistakes in the probe (a wrong "
             "argument, a name that does not exist, a wrong import), not deliberate invalid inputs:\n\n"
             f"{rows}\n\n"
@@ -2426,6 +2605,15 @@ def fix_setup_error(setup, got):
         tree = ast.parse(setup)
     except SyntaxError:
         return None
+    m = re.search(r"NameError: name '(\w+)' is not defined", err)
+    if m:
+        # Every statement that uses the missing name fails the same way: remove them all at once (one by one
+        # ran out of attempts on boltons, where many helpers used the library's private _UNSET).
+        name = m.group(1)
+        body = [n for n in tree.body if not any(isinstance(x, ast.Name) and x.id == name for x in ast.walk(n))]
+        if body and len(body) < len(tree.body):
+            tree.body = body
+            return ast.unparse(tree) + "\n"
     m = re.search(r"cannot import name '(\w+)'", err)
     if m:
         name = m.group(1)
@@ -2447,7 +2635,7 @@ def usable_setup(task, model, setup, probes):
     """Check the setup and record the probes. Rule-breaking statements and statements that fail to run are
     dropped one by one; the model is asked once to repair what is left. Returns (setup, probes, got)."""
     repaired = False
-    for _attempt in range(6):
+    for _attempt in range(12):
         setup, probes, lazy = lazify(setup, probes)
         if lazy:
             log(f"setup: module-level values built by calls made lazy: {lazy[:10]}")
@@ -2504,34 +2692,56 @@ def characterize(task, model, context, suite):
     for round_no in range(RECORD_ROUNDS):
         if time_left() < 420 or model.blocked or model.remaining() < 0.03:
             break
-        survivors, _tried = find_survivors(task, suite, MAX_MUTANTS)
+        survivors, _tried = find_survivor_mutants(task, suite, MAX_MUTANTS)
         if not survivors:
             break
-        reply = model.chat(more_probes_prompt(task, setup, kept, survivors[:MAX_SURVIVORS_SHOWN], feedback),
-                           max_tokens=7000)
-        additions, new = split_reply(reply)
-        kept_set = set(kept)
-        new = [e for e in new if e not in kept_set]
-        if not new:
-            log(f"probe round {round_no}: nothing new ({reply_stats(reply)}); reply starts: "
-                f"{response_head(reply, 400)}")
-            continue
-        merged, new = merge_setup(task, setup, additions, new)
-        # New probes go first so that the size cap never cuts the ones aimed at the undetected changes.
-        got = record_probes(task, merged, new + kept)
-        if "setup_error" in got:
-            log(f"probe round {round_no}: setup failed:", got["setup_error"])
-            continue
-        before = dict(suite.files)
-        new_set = set(new)
-        fresh = sum(1 for r in got["records"] if r["expr"] in new_set)
-        feedback = raised_feedback([r for r in got.get("raised", []) if r["expr"] in new_set], len(new))
-        now = install_recorded(task, suite, merged, got["records"], exc_classes, priority=fresh)
-        if not now:
-            suite.files = before
-            continue
-        setup, kept = merged, now
-        log(f"probe round {round_no}: recorded tests now {len(kept)}")
+        alive = survivors[:MAX_SURVIVORS_SHOWN]
+        notes = {}
+        # Up to two tries per round: each try's probes are run on every shown change at once, and the changes
+        # they still miss go back to the model with what the probes returned.
+        for attempt in range(2):
+            if not alive or time_left() < 420 or model.blocked or model.remaining() < 0.03:
+                break
+            reply = model.chat(more_probes_prompt(task, setup, kept, [a["diff"] for a in alive], feedback, notes),
+                               max_tokens=7000)
+            additions, new = split_reply(reply)
+            labels = probe_labels(reply)
+            kept_set = set(kept)
+            new = [e for e in new if e not in kept_set]
+            if not new:
+                log(f"probe round {round_no}.{attempt}: nothing new ({reply_stats(reply)}); reply starts: "
+                    f"{response_head(reply, 400)}")
+                continue
+            merged, new = merge_setup(task, setup, additions, new)
+            # New probes go first so that the size cap never cuts the ones aimed at the undetected changes.
+            got = record_probes(task, merged, new + kept)
+            if "setup_error" in got:
+                log(f"probe round {round_no}.{attempt}: setup failed:", got["setup_error"])
+                continue
+            before = dict(suite.files)
+            new_set = set(new)
+            fresh = [r for r in got["records"] if r["expr"] in new_set]
+            feedback = raised_feedback([r for r in got.get("raised", []) if r["expr"] in new_set], len(new))
+            now = install_recorded(task, suite, merged, got["records"], exc_classes, priority=len(fresh))
+            if not now:
+                suite.files = before
+                continue
+            setup, kept = merged, now
+            original = {r["expr"]: r for r in fresh if r["expr"] in set(kept)}
+            still = []
+            for i, a in enumerate(alive):
+                mine = [e for e in original if labels.get(e) == i + 1] or list(original)[:150]
+                if detects_change(task, setup, mine, a, original):
+                    continue
+                shown = [(e, original[e].get("value") if original[e].get("kind") == "ok" else
+                          f"raises {original[e].get('exc')}") for e in mine[:4]]
+                notes[a["diff"]] = ("Still not detected. These probes gave the same result on both versions: "
+                                    + "; ".join(f"`{e[:120]}` -> {str(v)[:80]}" for e, v in shown)
+                                    if shown else "Still not detected; no probe was written for it.")
+                still.append(a)
+            log(f"probe round {round_no}.{attempt}: recorded tests now {len(kept)}; "
+                f"{len(alive) - len(still)} of {len(alive)} shown changes now detected")
+            alive = still
     return True
 
 
@@ -2750,7 +2960,53 @@ def check_rewrites(task, suite):
             shutil.rmtree(src, ignore_errors=True)
 
 
+def detects_change(task, setup, probes, mutant, original):
+    """True if any probe records a different outcome on the changed copy than on the original code."""
+    probes = [p for p in probes if p in original]
+    if not probes:
+        return False
+    vsrc = make_variant(task, {mutant["path"]: mutant["mutated"]})
+    try:
+        if not variant_imports(task, vsrc):
+            return False
+        got = _record_once(task, setup, probes, "chk", first_path=vsrc)
+        if "setup_error" in got:
+            return False
+        for r in got["records"]:
+            o = original[r["expr"]]
+            if r.get("kind") == "skip":
+                continue
+            if (r.get("kind"), r.get("value"), r.get("exc")) != (o.get("kind"), o.get("value"), o.get("exc")):
+                return True
+        return False
+    finally:
+        shutil.rmtree(vsrc, ignore_errors=True)
+
+
+def probe_labels(reply):
+    """{probe: change number} from '# change N' comment lines that head each group of probes."""
+    labels, current = {}, None
+    for line in (reply or "").split("\n"):
+        m = re.match(r"^\s*#\s*change\s+(\d+)", line, re.I)
+        if m:
+            current = int(m.group(1))
+            continue
+        if current is None or line[:1] in (" ", "\t") or not line.strip():
+            continue
+        try:
+            labels[ast.unparse(ast.parse(line.strip(), mode="eval").body)] = current
+        except (SyntaxError, ValueError, RecursionError):
+            continue
+    return labels
+
+
 def find_survivors(task, suite, limit):
+    found, tried = find_survivor_mutants(task, suite, limit)
+    return [m["diff"] for m in found], tried
+
+
+def find_survivor_mutants(task, suite, limit):
+    """Self-made changes the suite does not detect: [{'diff', 'path', 'mutated'}], number tried."""
     if not suite.files or not task.pkg_dir:
         return [], 0
     base_res, _rc, base_dt = run_suite(task, suite)
@@ -2783,7 +3039,8 @@ def find_survivors(task, suite, limit):
             if rc == "timeout":
                 continue
             if res is not None and not failing_ids(res) and rc == 0:
-                survivors.append(mutant_diff(rt_cache[path], mutated, os.path.relpath(path, task.repo)))
+                survivors.append({"diff": mutant_diff(rt_cache[path], mutated, os.path.relpath(path, task.repo)),
+                                  "path": path, "mutated": mutated})
         finally:
             shutil.rmtree(vsrc, ignore_errors=True)
     log(f"mutation check: tried={tried} undetected={len(survivors)}")
