@@ -10,12 +10,12 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-      - name: Fetch public monitoring data
-        run: python3 fetch.py 6709ec17-fe5b-5a47-9743-87b5ae225dd8
+      - name: Study through the public MCP
+        run: python3 mcp_study.py 6709ec17-fe5b-5a47-9743-87b5ae225dd8 21 4
       - name: Pack
         run: tar czf harnyx-data.tgz out
       - uses: actions/upload-artifact@v4
         with:
-          name: harnyx-data
+          name: harnyx-mcp
           path: harnyx-data.tgz
           retention-days: 3
