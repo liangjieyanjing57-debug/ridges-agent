@@ -1274,12 +1274,28 @@ def mutation_sites(tree):
             body = getattr(node, "body", [])
             if body and isinstance(body[0], ast.Expr) and isinstance(getattr(body[0], "value", None), ast.Constant):
                 docstrings.add(id(body[0].value))
+    # Strings inside module-level constants (regular expressions, lookup tables): real bugs change these too.
+    module_consts = set()
+    for stmt in getattr(tree, "body", []):
+        if isinstance(stmt, (ast.Assign, ast.AnnAssign)) and stmt.value is not None:
+            targets = stmt.targets if isinstance(stmt, ast.Assign) else [stmt.target]
+            names = [t.id for t in targets if isinstance(t, ast.Name)]
+            if not names or any(n.startswith("__") for n in names):
+                continue
+            for sub in ast.walk(stmt.value):
+                if isinstance(sub, ast.Constant) and isinstance(sub.value, str) and sub.value:
+                    module_consts.add(id(sub))
     sites = []
     for idx, node in enumerate(ast.walk(tree)):
         line = getattr(node, "lineno", None)
         if line is None:
             continue
         owner = _owner(ranges, line)
+        if id(node) in module_consts:
+            if _drop_class_item(node.value) is not None:
+                sites.append((idx, "rx", 0, None))
+            sites.append((idx, "str", 0, None))
+            continue
         if owner is None or owner in SKIP_FUNCS:
             # keep signature defaults (owner is the function itself) but skip module level
             if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -1342,6 +1358,11 @@ def apply_mutation(source, site):
             return _replace(tree, node, ast.Pass())
         elif kind == "str":
             node.value = "" if node.value else "x"
+        elif kind == "rx":
+            changed = _drop_class_item(node.value)
+            if changed is None:
+                return None
+            node.value = changed
         elif kind == "cond":
             node.test = ast.UnaryOp(op=ast.Not(), operand=node.test)
         elif kind == "num":
@@ -1362,6 +1383,26 @@ def apply_mutation(source, site):
         return ast.unparse(ast.fix_missing_locations(tree)) + "\n"
     except Exception:
         return None
+
+
+def _drop_class_item(pattern):
+    """The regular expression with the last item of its first character class removed ('[\\W_]+' becomes
+    '[\\W]+'), or None when the text has no such class or is not a regular expression."""
+    if not isinstance(pattern, str) or "[" not in pattern or len(pattern) > 500:
+        return None
+    m = re.search(r"(?<!\\)\[(\^?)((?:\\.|[^\]\\])+)\]", pattern)
+    if not m:
+        return None
+    items = re.findall(r"\\.|.", m.group(2))
+    if len(items) < 2 or "-" in items:
+        return None
+    changed = pattern[:m.start(2)] + "".join(items[:-1]) + pattern[m.end(2):]
+    try:
+        re.compile(pattern)
+        re.compile(changed)
+    except re.error:
+        return None
+    return changed if changed != pattern else None
 
 
 def _replace(tree, old, new):
@@ -2185,6 +2226,7 @@ MAX_AREAS = 12
 AREA_TOKENS = 5000       # per-area replies stay short: long replies are where the model starts repeating itself
 AREA_WORKERS = 4         # area calls run side by side
 AREA_TIME_RESERVE = 650  # seconds kept for recording and the rounds that follow
+AREA_MIN_PROBES = 10     # an area that gives fewer probes is asked once more, with what went wrong
 
 
 def parse_areas(reply):
@@ -2216,17 +2258,85 @@ def probes_by_area(task, model, context, setup, areas, known):
     import concurrent.futures
     with concurrent.futures.ThreadPoolExecutor(max_workers=AREA_WORKERS) as pool:
         replies = list(pool.map(work, range(len(areas))))
-    seen, out = set(known), []
+    seen, per_area = set(known), []
     for i, (reply, finish) in enumerate(replies):
         additions, got = split_reply(reply)
         got = [p for p in got if p not in seen]
         setup, got = merge_setup(task, setup, additions, got)
         got = [p for p in got if p not in seen]
+        if len(got) < AREA_MIN_PROBES:
+            calls = [c for c in helper_calls(additions, i + 1) if c not in seen and c not in got]
+            if calls:
+                log(f"area {i + 1}: calling its {len(calls)} argument-free helpers as probes")
+                got += calls
         seen.update(got)
-        out += got
+        per_area.append(got)
         log(f"area {i + 1}/{len(areas)}: {len(got)} probes, {len(additions.splitlines())} helper lines "
             f"({reply_stats(reply)}, finish={finish}) {areas[i][:70]}")
+        if len(got) < AREA_MIN_PROBES and reply:
+            log(f"area {i + 1} reply starts: {reply[:300]!r}")
+    # Areas that gave almost nothing get one more call that says what went wrong.
+    weak = [i for i, got in enumerate(per_area) if len(got) < AREA_MIN_PROBES]
+    if weak and not model.blocked and time_left() > AREA_TIME_RESERVE:
+        def redo(i):
+            if model.blocked or time_left() < AREA_TIME_RESERVE:
+                return None, None
+            return model.chat2(area_retry_prompt(task, context, setup, areas[i], areas, i + 1,
+                                                 replies[i][0], len(per_area[i])), max_tokens=AREA_TOKENS)
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=AREA_WORKERS) as pool:
+            again = list(pool.map(redo, weak))
+        for i, (reply, finish) in zip(weak, again):
+            additions, got = split_reply(reply)
+            got = [p for p in got if p not in seen]
+            setup, got = merge_setup(task, setup, additions, got)
+            got = [p for p in got if p not in seen]
+            if len(got) < AREA_MIN_PROBES:
+                got += [c for c in helper_calls(additions, i + 1) if c not in seen and c not in got]
+            seen.update(got)
+            per_area[i] = per_area[i] + got
+            log(f"area {i + 1} again: {len(got)} probes ({reply_stats(reply)}, finish={finish})")
+            if len(got) < AREA_MIN_PROBES and reply:
+                log(f"area {i + 1} second reply starts: {reply[:300]!r}")
+    out = [p for got in per_area for p in got]
     return setup, out
+
+
+def helper_calls(additions, number):
+    """Calls to the area's own argument-free helpers (a{number}_...), as probe lines: such a helper usually
+    runs one scenario and returns its result."""
+    try:
+        nodes = ast.parse(additions or "").body
+    except SyntaxError:
+        return []
+    out = []
+    for node in nodes:
+        if not isinstance(node, (ast.FunctionDef,)) or not node.name.startswith(f"a{number}_"):
+            continue
+        a = node.args
+        if a.posonlyargs or a.args or a.vararg or a.kwonlyargs or a.kwarg:
+            continue
+        returns = any(isinstance(n, ast.Return) and n.value is not None for n in ast.walk(node))
+        asserts = any(isinstance(n, ast.Assert) for n in ast.walk(node))
+        if returns or asserts:
+            out.append(f"{node.name}()")
+    return _probe_lines(out)
+
+
+def area_retry_prompt(task, context, setup, area, areas, number, previous, got):
+    previous = (previous or "").strip()
+    shown = "\n".join(previous.split("\n")[:40])
+    return area_probes_prompt(task, context, setup, area, areas, number) + [
+        {"role": "assistant", "content": shown or "(empty reply)"},
+        {"role": "user", "content": (
+            f"Write the probes for this area only:\n{area}\n\n"
+            f"Your reply above gave {got} usable probes. A usable probe is ONE complete Python expression on its own "
+            "line, at the top level of a ```probes block: not indented, not inside a def or a loop, not an "
+            "assignment, no assert, no print. Its value (or the exception it raises) is recorded automatically, "
+            "so do not compare it with an expected value. Helpers you already wrote are in the SETUP above and "
+            f"can be called; new helpers must start with a{number}_. Write the ```probes block for this area "
+            "now: 40 to 120 lines, one expression per line.")},
+    ]
 
 
 def _code_units(lines, max_merge=30):
