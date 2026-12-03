@@ -1,0 +1,1134 @@
+diff --git a/regression_tests/conftest.py b/regression_tests/conftest.py
+new file mode 100644
+--- /dev/null
++++ b/regression_tests/conftest.py
+@@ -0,0 +1,36 @@
++import signal
++
++import pytest
++
++LIMIT_SECONDS = 5
++MAX_HANGS = 2
++
++
++class SuiteTestHung(BaseException):
++    """Raised inside a test that runs far longer than any test here should. It is not an Exception, so
++    pytest.raises(Exception) inside a test cannot swallow it."""
++
++
++_hangs = []
++
++
++def _on_alarm(signum, frame):
++    _hangs.append(1)
++    signal.alarm(1)
++    raise SuiteTestHung(f"test ran for more than {LIMIT_SECONDS} seconds")
++
++
++@pytest.fixture(autouse=True)
++def _limit_test_time():
++    if len(_hangs) >= MAX_HANGS:
++        raise SuiteTestHung("earlier tests hung, so this one is not run")
++    if not hasattr(signal, "SIGALRM"):
++        yield
++        return
++    previous = signal.signal(signal.SIGALRM, _on_alarm)
++    signal.alarm(LIMIT_SECONDS)
++    try:
++        yield
++    finally:
++        signal.alarm(0)
++        signal.signal(signal.SIGALRM, previous)
+diff --git a/regression_tests/test_recorded_01.py b/regression_tests/test_recorded_01.py
+new file mode 100644
+--- /dev/null
++++ b/regression_tests/test_recorded_01.py
+@@ -0,0 +1,1088 @@
++import pytest
++
++def _enc(x, _depth=0):
++    """Encode a result so that equality ignores incidental order and float noise."""
++    if _depth > 40:
++        raise TypeError("unsupported result type: too deep")
++    if x is None or isinstance(x, (bool, str)):
++        return x
++    if isinstance(x, int):
++        return int(x)
++    if isinstance(x, float):
++        if x != x:
++            return {"$f": "nan"}
++        if x in (float("inf"), float("-inf")):
++            return {"$f": "inf" if x > 0 else "-inf"}
++        return {"$f": float("%.10g" % x)}
++    if isinstance(x, complex):
++        return {"$c": [_enc(x.real, _depth + 1), _enc(x.imag, _depth + 1)]}
++    if isinstance(x, (bytes, bytearray)):
++        return {"$b": bytes(x).hex()}
++    if isinstance(x, list):
++        return [_enc(v, _depth + 1) for v in x]
++    if isinstance(x, tuple):
++        return {"$t": [_enc(v, _depth + 1) for v in x]}
++    if isinstance(x, (set, frozenset)):
++        return {"$s": sorted((_enc(v, _depth + 1) for v in x), key=repr)}
++    if isinstance(x, dict):
++        return {"$d": sorted(([_enc(k, _depth + 1), _enc(v, _depth + 1)] for k, v in x.items()), key=repr)}
++    if isinstance(x, range):
++        return {"$r": [x.start, x.stop, x.step]}
++    if hasattr(x, "__next__") and hasattr(x, "__iter__"):
++        out = []
++        for i, v in enumerate(x):
++            if i >= 2000:
++                break
++            out.append(_enc(v, _depth + 1))
++        return {"$i": out}
++    raise TypeError("unsupported result type: %s" % type(x).__name__)
++
++
++import jmespath
++from jmespath import functions, exceptions
++from collections import OrderedDict
++
++PEOPLE = {"people": [{"name": "a", "age": 30, "tags": ["x", "y"]}, {"name": "b", "age": 20, "tags": []},
++                     {"name": "c", "age": None, "tags": ["z"]}, {"name": "d", "age": 40}]}
++NESTED = {"a": {"b": {"c": [0, 1, 2, 3, 4, 5]}}, "list": [[1, 2], [3, [4, 5]], 6], "empty": [], "n": None,
++          "t": True, "f": False, "s": "hello", "num": -3.5, "obj": {"k1": 1, "k2": "v"}}
++ITEMS = [{"k": i, "v": i * 2 - 3, "s": "s%d" % (5 - i)} for i in range(6)]
++EXPRS = ["a", "a.b", "a.b.c", "a.b.c[0]", "a.b.c[-1]", "a.b.c[1:3]", "a.b.c[::-1]", "a.b.c[::2]", "a.b.c[10]",
++         "list[]", "list[][]", "list[*]", "obj.*", "obj.k1", "n", "t", "f", "s", "num", "empty[]", "missing",
++         "missing.x", "a.b.c[?@ > `2`]", "[a.b.c[0], s]", "{x: s, y: num}", "s | length(@)", "a.b.c | [0]"]
++
++
++def run(expr, data):
++    return jmespath.search(expr, data)
++
++
++def compiled(expr, data):
++    parsed = jmespath.compile(expr)
++    return [parsed.expression, parsed.search(data)]
++
++
++def ordered(expr, data):
++    result = jmespath.search(expr, data, options=jmespath.Options(dict_cls=OrderedDict))
++    return [type(result).__name__, list(result.items()) if isinstance(result, dict) else result]
++
++
++class Custom(functions.Functions):
++    @functions.signature({'types': ['string']})
++    def _func_twice(self, s):
++        return s * 2
++
++    @functions.signature({'types': ['number']}, {'types': ['number']})
++    def _func_add(self, a, b):
++        return a + b
++
++    @functions.signature({'types': ['array'], 'variadic': True})
++    def _func_count_all(self, *arrays):
++        return sum(len(a) for a in arrays)
++
++
++def custom(expr, data):
++    return jmespath.search(expr, data, options=jmespath.Options(custom_functions=Custom()))
++
++
++def error_name(expr, data=None):
++    try:
++        jmespath.search(expr, data if data is not None else {})
++        return None
++    except exceptions.JMESPathError as e:
++        return type(e).__name__
++
++
++def test_r_05220b2052c0():
++    assert _enc(run('a.b.c[2]', NESTED)) == 2
++
++
++def test_r_a1caaecbad54():
++    assert _enc(run('a', NESTED)) == {'$d': [['b', {'$d': [['c', [0, 1, 2, 3, 4, 5]]]}]]}
++
++
++def test_r_6e5de2e6b96c():
++    assert _enc(run('a.b.c[-1]', NESTED)) == 5
++
++
++def test_r_9b89c9c56462():
++    assert _enc(run('a.b.c[1:3]', NESTED)) == [1, 2]
++
++
++def test_r_55716e7c233d():
++    assert _enc(run('a.b.c[::2]', NESTED)) == [0, 2, 4]
++
++
++def test_r_1c279e9368cb():
++    assert _enc(run('a.b.c[1:5:2]', NESTED)) == [1, 3]
++
++
++def test_r_7d50f3bde638():
++    assert _enc(run('list[][]', NESTED)) == [1, 2, 3, 4, 5, 6]
++
++
++def test_r_449144265b07():
++    assert _enc(run('obj.*', NESTED)) == [1, 'v']
++
++
++def test_r_9abf7f17b588():
++    assert _enc(run('n', NESTED)) == None
++
++
++def test_r_413422602347():
++    assert _enc(run('num', NESTED)) == {'$f': -3.5}
++
++
++def test_r_03348516bade():
++    assert _enc(run('missing[0]', NESTED)) == None
++
++
++def test_r_1cc3a2013179():
++    assert _enc(run('a.b.c[?@ >= `2`]', NESTED)) == [2, 3, 4, 5]
++
++
++def test_r_95f076050748():
++    assert _enc(run('a.b.c[?@ != `2`]', NESTED)) == [0, 1, 3, 4, 5]
++
++
++def test_r_ebf7e173874d():
++    assert _enc(run('a.b.c | [0]', NESTED)) == 0
++
++
++def test_r_65f0154fc829():
++    assert _enc(run('f || s', NESTED)) == 'hello'
++
++
++def test_r_5cec772b48e9():
++    assert _enc(run('!n', NESTED)) == True
++
++
++def test_r_f488d752d222():
++    assert _enc(run('(t || f) && s', NESTED)) == 'hello'
++
++
++def test_r_b55677e78ccc():
++    assert _enc(run('`"x"`', NESTED)) == 'x'
++
++
++def test_r_868ef3e5fffb():
++    assert _enc(run('@.s', NESTED)) == 'hello'
++
++
++def test_r_21566becf848():
++    assert _enc(run('list[1][1][0]', NESTED)) == 4
++
++
++def test_r_05bc34b07fa9():
++    assert _enc(run('obj.*.missing', NESTED)) == []
++
++
++def test_r_499b85cc9023():
++    assert _enc(run('num < `0`', NESTED)) == True
++
++
++def test_r_7fa01015ff00():
++    assert _enc(run('obj == `{"k1": 1, "k2": "v"}`', NESTED)) == True
++
++
++def test_r_cb04e9aa0e72():
++    assert _enc(run('people[*].age', PEOPLE)) == [30, 20, 40]
++
++
++def test_r_357e83eac84a():
++    assert _enc(run('people[?tags].name', PEOPLE)) == ['a', 'c']
++
++
++def test_r_ed884dc30712():
++    assert _enc(run('people[0].tags[1]', PEOPLE)) == 'y'
++
++
++def test_r_989ffaf12426():
++    assert _enc(run("people[?age > `35` || name == 'b'].name", PEOPLE)) == ['b', 'd']
++
++
++def test_r_4b9fb2129d92():
++    assert _enc(run('people[*].tags[0]', PEOPLE)) == ['x', 'z']
++
++
++def test_r_d2527d302127():
++    assert _enc(run('people[?age] | sort_by(@, &age)[-1].name', PEOPLE)) == 'd'
++
++
++def test_r_4b7a2063be36():
++    assert _enc(run('abs(`-3`)', NESTED)) == 3
++
++
++def test_r_68f0b1d980e1():
++    assert _enc(run('ceil(`1.2`)', NESTED)) == 2
++
++
++def test_r_a3fd2f8a0c26():
++    assert _enc(run("contains('abc', 'b')", NESTED)) == True
++
++
++def test_r_1650d6afe915():
++    assert _enc(run("starts_with(s, 'he')", NESTED)) == True
++
++
++def test_r_877d39cd83fe():
++    assert _enc(run('keys(obj)', NESTED)) == ['k1', 'k2']
++
++
++def test_r_3df3a9354192():
++    assert _enc(run('length(a.b.c)', NESTED)) == 6
++
++
++def test_r_aa0f98fa0d1a():
++    assert _enc(run('min(a.b.c)', NESTED)) == 0
++
++
++def test_r_ac7ba3a7181c():
++    assert _enc(run('merge(`{}`)', NESTED)) == {'$d': []}
++
++
++def test_r_44f6632379c7():
++    assert _enc(run('reverse(a.b.c)', NESTED)) == [5, 4, 3, 2, 1, 0]
++
++
++def test_r_371aa00bdcc6():
++    assert _enc(run('sum(`[]`)', NESTED)) == 0
++
++
++def test_r_db3f24afee6a():
++    assert _enc(run("to_number('1.5e1')", NESTED)) == {'$f': 15.0}
++
++
++def test_r_a3a012e3e273():
++    assert _enc(run('to_string(s)', NESTED)) == 'hello'
++
++
++def test_r_c131bc77506b():
++    assert _enc(run('type(n)', NESTED)) == 'null'
++
++
++def test_r_86ad914d1afa():
++    assert _enc(run('sort_by(`[{"a": 2}, {"a": 1}]`, &a)', NESTED)) == [{'$d': [['a', 1]]}, {'$d': [['a', 2]]}]
++
++
++def test_r_a545f907837f():
++    assert _enc(run('min_by(`[]`, &a)', NESTED)) == None
++
++
++def test_r_352a72833c67():
++    assert _enc(run('sort_by(@, &s)[].k', ITEMS)) == [5, 4, 3, 2, 1, 0]
++
++
++def test_r_e8226f0a1108():
++    assert _enc(run('[?k == `3`] | [0].s', ITEMS)) == 's2'
++
++
++def test_r_cba6d1bd10dc():
++    assert _enc(run('[?v < `0` || k > `4`].k', ITEMS)) == [0, 1, 5]
++
++
++def test_r_53cd246cce37():
++    assert _enc(compiled('{x: s}', NESTED)) == ['{x: s}', {'$d': [['x', 'hello']]}]
++
++
++def test_r_aeaabca2aacf():
++    assert _enc(ordered('obj', dict(NESTED, **PEOPLE))) == ['dict', [{'$t': ['k1', 1]}, {'$t': ['k2', 'v']}]]
++
++
++def test_r_21259febeeea():
++    assert _enc(ordered('obj.{a: k1, b: k2}', dict(NESTED, **PEOPLE))) == ['OrderedDict', [{'$t': ['a', 1]}, {'$t': ['b', 'v']}]]
++
++
++def test_r_a2a75cfae3b6():
++    assert _enc(custom('count_all(a.b.c, `[1]`, empty)', NESTED)) == 7
++
++
++def test_r_2b92a602c02e():
++    with pytest.raises(Exception) as caught:
++        _enc(custom('unknown_fn(s)', NESTED))
++    assert type(caught.value).__name__ == 'UnknownFunctionError'
++
++
++def test_r_45e8f1d6082d():
++    assert _enc(error_name('[', NESTED)) == 'IncompleteExpressionError'
++
++
++def test_r_ed069a0a31e2():
++    assert _enc(error_name('`[1, 2`', NESTED)) == None
++
++
++def test_r_214230f90455():
++    assert _enc(error_name('nope(@)', NESTED)) == 'UnknownFunctionError'
++
++
++def test_r_3b4e98f63e37():
++    assert _enc(error_name('a[0', NESTED)) == 'IncompleteExpressionError'
++
++
++def test_r_0dcebee94cdc():
++    assert _enc(error_name('&a', NESTED)) == None
++
++
++def test_r_caa12caa25d4():
++    assert _enc(error_name('to_number(`[1]`)', NESTED)) == None
++
++
++def test_r_39e77851864e():
++    assert _enc(error_name('"unterminated', NESTED)) == 'LexerError'
++
++
++def test_r_1150f0f3c679():
++    with pytest.raises(Exception) as caught:
++        _enc(jmespath.search('a[', NESTED))
++    assert type(caught.value).__name__ == 'IncompleteExpressionError'
++
++
++def test_r_10ac1d400a1d():
++    with pytest.raises(Exception) as caught:
++        _enc(jmespath.search('', NESTED))
++    assert type(caught.value).__name__ == 'EmptyExpressionError'
++
++
++def test_r_de1b9276777c():
++    assert _enc(jmespath.search('a', {'a': 1}, options=None)) == 1
++
++
++def test_r_a086b66212fb():
++    assert _enc(run('a.b', NESTED)) == {'$d': [['c', [0, 1, 2, 3, 4, 5]]]}
++
++
++def test_r_0b493c4405e5():
++    assert _enc(run('a.b.c[-6]', NESTED)) == 0
++
++
++def test_r_2b80724292ac():
++    assert _enc(run('a.b.c[:3]', NESTED)) == [0, 1, 2]
++
++
++def test_r_70fed148b44f():
++    assert _enc(run('a.b.c[-2:]', NESTED)) == [4, 5]
++
++
++def test_r_939e34fe36fa():
++    assert _enc(run('a.b.c[10:]', NESTED)) == []
++
++
++def test_r_0419df365de4():
++    assert _enc(run('list[*]', NESTED)) == [[1, 2], [3, [4, 5]], 6]
++
++
++def test_r_08d1b778941d():
++    assert _enc(run('obj.k1', NESTED)) == 1
++
++
++def test_r_18e7d2fbc1e7():
++    assert _enc(run('t', NESTED)) == True
++
++
++def test_r_b2689ee01d11():
++    assert _enc(run('empty[]', NESTED)) == []
++
++
++def test_r_8e10508279f5():
++    assert _enc(run('s[0]', NESTED)) == None
++
++
++def test_r_72f3ed8b4bcb():
++    assert _enc(run('a.b.c[?@ < `2`]', NESTED)) == [0, 1]
++
++
++def test_r_d03aaceb09b3():
++    assert _enc(run('[a.b.c[0], s]', NESTED)) == [0, 'hello']
++
++
++def test_r_46bee37a0fea():
++    assert _enc(run('a.b.c[0:2] | [1]', NESTED)) == 1
++
++
++def test_r_7f37f08f0707():
++    assert _enc(run('n || s', NESTED)) == 'hello'
++
++
++def test_r_960882b00951():
++    assert _enc(run('!empty', NESTED)) == True
++
++
++def test_r_9637dd9f77c6():
++    assert _enc(run('t && (f || s)', NESTED)) == 'hello'
++
++
++def test_r_b11b7fbd8952():
++    assert _enc(run("'raw'", NESTED)) == 'raw'
++
++
++def test_r_74b7162c8886():
++    assert _enc(run('obj.[k1, k2]', NESTED)) == [1, 'v']
++
++
++def test_r_cb266e751c04():
++    assert _enc(run('list[-1]', NESTED)) == 6
++
++
++def test_r_8ab78f7e2bcf():
++    assert _enc(run('num == `-3.5`', NESTED)) == True
++
++
++def test_r_902eea1e7d96():
++    assert _enc(run('t == `true`', NESTED)) == True
++
++
++def test_r_af0da5663e80():
++    assert _enc(run('list[] | [0]', NESTED)) == 1
++
++
++def test_r_671f5914d266():
++    assert _enc(run('people[?age > `25`].name', PEOPLE)) == ['a', 'd']
++
++
++def test_r_6b646aca64e6():
++    with pytest.raises(Exception) as caught:
++        _enc(run("people[?contains(tags, 'x')].name", PEOPLE))
++    assert type(caught.value).__name__ == 'JMESPathTypeError'
++
++
++def test_r_a755ef0eeccf():
++    assert _enc(run('people[-1].tags', PEOPLE)) == None
++
++
++def test_r_befbdb017d7d():
++    assert _enc(run('people[].[name, age]', PEOPLE)) == [['a', 30], ['b', 20], ['c', None], ['d', 40]]
++
++
++def test_r_1f422fc6b508():
++    assert _enc(run('sort_by(people[?age], &age)[].name', PEOPLE)) == ['b', 'a', 'd']
++
++
++def test_r_e0af143c17c0():
++    assert _enc(run('length(people)', PEOPLE)) == 4
++
++
++def test_r_28d52ebd5207():
++    assert _enc(run('abs(num)', NESTED)) == {'$f': 3.5}
++
++
++def test_r_3d5dd7467b78():
++    assert _enc(run('ceil(num)', NESTED)) == -3
++
++
++def test_r_e3f749a988f7():
++    assert _enc(run('contains(`[1, 2]`, `2`)', NESTED)) == True
++
++
++def test_r_160191a8a939():
++    assert _enc(run("starts_with(s, 'lo')", NESTED)) == False
++
++
++def test_r_0afcaae62d83():
++    assert _enc(run('values(obj)', NESTED)) == [1, 'v']
++
++
++def test_r_8cb9b91bfb2f():
++    assert _enc(run('map(&@ > `2`, a.b.c)', NESTED)) == [False, False, False, True, True, True]
++
++
++def test_r_bd724957b150():
++    assert _enc(run('max(`["a", "c", "b"]`)', NESTED)) == 'c'
++
++
++def test_r_d9eda560eb94():
++    assert _enc(run('not_null(n, missing, s)', NESTED)) == 'hello'
++
++
++def test_r_a812e4dfe227():
++    assert _enc(run('sort(`[3, 1, 2]`)', NESTED)) == [1, 2, 3]
++
++
++def test_r_fa0ac28d1769():
++    assert _enc(run('to_array(s)', NESTED)) == ['hello']
++
++
++def test_r_f33a35f2a307():
++    assert _enc(run("to_number('abc')", NESTED)) == None
++
++
++def test_r_a0b201a6a0f6():
++    assert _enc(run('to_string(obj)', NESTED)) == '{"k1":1,"k2":"v"}'
++
++
++def test_r_ac44eaecf0d9():
++    assert _enc(run('type(t)', NESTED)) == 'boolean'
++
++
++def test_r_da685cc7057d():
++    assert _enc(run('length(`"ünï"`)', NESTED)) == 3
++
++
++def test_r_a86c610922e5():
++    assert _enc(run('avg(`[1.5, 2.5]`)', NESTED)) == {'$f': 2.0}
++
++
++def test_r_2f1b1edf730e():
++    assert _enc(run('max_by(@, &v).k', ITEMS)) == 5
++
++
++def test_r_ee5a53efa849():
++    assert _enc(run('[*].v', ITEMS)) == [-3, -1, 1, 3, 5, 7]
++
++
++def test_r_e04697fd9081():
++    assert _enc(compiled('a.b', NESTED)) == ['a.b', {'$d': [['c', [0, 1, 2, 3, 4, 5]]]}]
++
++
++def test_r_2154d13a60d6():
++    assert _enc(compiled('s | length(@)', NESTED)) == ['s | length(@)', 5]
++
++
++def test_r_4c663432d3fd():
++    assert _enc(ordered('{z: s, a: num, m: t}', dict(NESTED, **PEOPLE))) == ['OrderedDict', [{'$t': ['z', 'hello']}, {'$t': ['a', {'$f': -3.5}]}, {'$t': ['m', True]}]]
++
++
++def test_r_0c4d91febe9b():
++    assert _enc(custom('twice(s)', NESTED)) == 'hellohello'
++
++
++def test_r_40f8bca1f2d9():
++    assert _enc(custom("length(twice('ab'))", NESTED)) == 4
++
++
++def test_r_f2e591628353():
++    with pytest.raises(Exception) as caught:
++        _enc(custom('count_all()', NESTED))
++    assert type(caught.value).__name__ == 'VariadictArityError'
++
++
++def test_r_738bd7bc6a38():
++    assert _enc(error_name('a..b', NESTED)) == 'ParseError'
++
++
++def test_r_7e103f5f00f1():
++    assert _enc(error_name('length()', NESTED)) == 'ArityError'
++
++
++def test_r_d6e0ac6bd9ea():
++    with pytest.raises(Exception):
++        _enc(error_name('a.b.c[1:2:0]', NESTED))
++
++
++def test_r_ab5f44cd621f():
++    assert _enc(error_name('{a}', NESTED)) == 'ParseError'
++
++
++def test_r_d5d3d87969b8():
++    assert _enc(error_name('a |', NESTED)) == 'IncompleteExpressionError'
++
++
++def test_r_086c3fab2528():
++    assert _enc(error_name('keys(`1`)', NESTED)) == 'JMESPathTypeError'
++
++
++def test_r_dcdebf53767b():
++    assert _enc(error_name('[1]', NESTED)) == None
++
++
++def test_r_53880ca0e840():
++    with pytest.raises(Exception) as caught:
++        _enc(jmespath.search('length()', NESTED))
++    assert type(caught.value).__name__ == 'ArityError'
++
++
++def test_r_bdf94c5517e6():
++    with pytest.raises(Exception):
++        _enc(jmespath.search('a.b.c[1:2:0]', NESTED))
++
++
++def test_r_2f6668926e10():
++    assert _enc(jmespath.Options().dict_cls) == None
++
++
++def test_r_925b80a517a8():
++    assert _enc(run('a.b.c', NESTED)) == [0, 1, 2, 3, 4, 5]
++
++
++def test_r_136d5e481792():
++    assert _enc(run('a.b.c[-7]', NESTED)) == None
++
++
++def test_r_1b30e3682469():
++    assert _enc(run('a.b.c[3:]', NESTED)) == [3, 4, 5]
++
++
++def test_r_e8b0644c6c88():
++    assert _enc(run('a.b.c[:-2]', NESTED)) == [0, 1, 2, 3]
++
++
++def test_r_0f67ce695feb():
++    assert _enc(run('a.b.c[:0]', NESTED)) == []
++
++
++def test_r_514058c24300():
++    assert _enc(run('list[*][0]', NESTED)) == [1, 3]
++
++
++def test_r_a37052ebeac1():
++    assert _enc(run('obj."k1"', NESTED)) == 1
++
++
++def test_r_96c40f514725():
++    assert _enc(run('f', NESTED)) == False
++
++
++def test_r_b087e5749d47():
++    assert _enc(run('missing', NESTED)) == None
++
++
++def test_r_747d8ae0a3bd():
++    assert _enc(run('obj[0]', NESTED)) == None
++
++
++def test_r_534dfe701623():
++    assert _enc(run('a.b.c[?@ <= `2`]', NESTED)) == [0, 1, 2]
++
++
++def test_r_b86de112a718():
++    assert _enc(run('{x: s, y: num}', NESTED)) == {'$d': [['x', 'hello'], ['y', {'$f': -3.5}]]}
++
++
++def test_r_f0fd4887489d():
++    assert _enc(run('t && f', NESTED)) == False
++
++
++def test_r_73edbc6a2426():
++    assert _enc(run('!t', NESTED)) == False
++
++
++def test_r_96279653bcd7():
++    assert _enc(run('!s', NESTED)) == False
++
++
++def test_r_dcdc034c1e59():
++    assert _enc(run('`[1, 2]`', NESTED)) == [1, 2]
++
++
++def test_r_d747dff1158e():
++    with pytest.raises(Exception) as caught:
++        _enc(run("'it''s'", NESTED))
++    assert type(caught.value).__name__ == 'ParseError'
++
++
++def test_r_77e2775c7c86():
++    assert _enc(run('obj.{a: k1}', NESTED)) == {'$d': [['a', 1]]}
++
++
++def test_r_ed441f055a26():
++    assert _enc(run('a.*.c', NESTED)) == [[0, 1, 2, 3, 4, 5]]
++
++
++def test_r_237b8e4c22a2():
++    assert _enc(run("s == 'hello'", NESTED)) == True
++
++
++def test_r_8fceab80eb3c():
++    assert _enc(run('n == `null`', NESTED)) == True
++
++
++def test_r_1d41747f6983():
++    assert _enc(run('a.b.c[*] | length(@)', NESTED)) == 6
++
++
++def test_r_1d19e07fc511():
++    assert _enc(run('people[?age].name', PEOPLE)) == ['a', 'b', 'd']
++
++
++def test_r_bb20921c1d5a():
++    assert _enc(run('people[].tags[]', PEOPLE)) == ['x', 'y', 'z']
++
++
++def test_r_695075288775():
++    assert _enc(run('people[?age == null].name', PEOPLE)) == ['c']
++
++
++def test_r_156820957244():
++    assert _enc(run('people[].{n: name, a: age}', PEOPLE)) == [{'$d': [['a', 30], ['n', 'a']]}, {'$d': [['a', 20], ['n', 'b']]}, {'$d': [['a', None], ['n', 'c']]}, {'$d': [['a', 40], ['n', 'd']]}]
++
++
++def test_r_7cbb63bdd120():
++    assert _enc(run('max_by(people[?age], &age).name', PEOPLE)) == 'd'
++
++
++def test_r_eba15e49127a():
++    assert _enc(run('people[1:].name', PEOPLE)) == ['b', 'c', 'd']
++
++
++def test_r_87060edaf5ed():
++    assert _enc(run('avg(`[1, 2, 3, 4]`)', NESTED)) == {'$f': 2.5}
++
++
++def test_r_b751c1b16163():
++    assert _enc(run('floor(`1.8`)', NESTED)) == 1
++
++
++def test_r_90517ac09d59():
++    assert _enc(run('contains(`[1, 2]`, `3`)', NESTED)) == False
++
++
++def test_r_c6508388ebb8():
++    assert _enc(run('join(\', \', `["a", "b"]`)', NESTED)) == 'a, b'
++
++
++def test_r_2c7ecdac152c():
++    assert _enc(run('length(s)', NESTED)) == 5
++
++
++def test_r_abd6fc0339d2():
++    assert _enc(run('map(&k1, `[{"k1": 1}, {"k1": 2}, {}]`)', NESTED)) == [1, 2, None]
++
++
++def test_r_78c7b2a889cb():
++    assert _enc(run('min(`[]`)', NESTED)) == None
++
++
++def test_r_0d14dc0cbe6b():
++    assert _enc(run('not_null(n)', NESTED)) == None
++
++
++def test_r_63ae4f9d4961():
++    assert _enc(run('sort(`["b", "a"]`)', NESTED)) == ['a', 'b']
++
++
++def test_r_8a5c9066c598():
++    assert _enc(run('to_array(a.b.c)', NESTED)) == [0, 1, 2, 3, 4, 5]
++
++
++def test_r_c6b0af8ab215():
++    assert _enc(run('to_number(t)', NESTED)) == None
++
++
++def test_r_bf86729c782d():
++    assert _enc(run('type(s)', NESTED)) == 'string'
++
++
++def test_r_b8aaa35ac30d():
++    assert _enc(run('type(obj)', NESTED)) == 'object'
++
++
++def test_r_e5b181eac18c():
++    assert _enc(run('reverse(`"abc"`)', NESTED)) == 'cba'
++
++
++def test_r_16975c307649():
++    assert _enc(run('sum(`[0.1, 0.2]`)', NESTED)) == {'$f': 0.3}
++
++
++def test_r_4fa0c0d771d3():
++    assert _enc(run('min_by(@, &s).k', ITEMS)) == 5
++
++
++def test_r_7a46587e2810():
++    assert _enc(run('[].s | sort(@)', ITEMS)) == ['s0', 's1', 's2', 's3', 's4', 's5']
++
++
++def test_r_3d274a92bd05():
++    assert _enc(compiled('a.b.c[1:3]', NESTED)) == ['a.b.c[1:3]', [1, 2]]
++
++
++def test_r_4b90978a4357():
++    assert _enc(compiled('obj.*', NESTED)) == ['obj.*', [1, 'v']]
++
++
++def test_r_d8d954a0d271():
++    assert _enc(ordered('people[0]', dict(NESTED, **PEOPLE))) == ['dict', [{'$t': ['name', 'a']}, {'$t': ['age', 30]}, {'$t': ['tags', ['x', 'y']]}]]
++
++
++def test_r_45f362290ed0():
++    assert _enc(custom('add(`1`, `2`)', NESTED)) == 3
++
++
++def test_r_af8c0d233c47():
++    with pytest.raises(Exception) as caught:
++        _enc(custom('twice(`1`)', NESTED))
++    assert type(caught.value).__name__ == 'JMESPathTypeError'
++
++
++def test_r_7aef62f4bc42():
++    assert _enc(error_name('a[', NESTED)) == 'IncompleteExpressionError'
++
++
++def test_r_54d435b48f07():
++    assert _enc(error_name('foo[?', NESTED)) == 'IncompleteExpressionError'
++
++
++def test_r_5ec704a57742():
++    assert _enc(error_name('length(s, s)', NESTED)) == 'ArityError'
++
++
++def test_r_75f3b57dcc14():
++    assert _enc(error_name('', NESTED)) == 'EmptyExpressionError'
++
++
++def test_r_23dadfed570d():
++    assert _enc(error_name('{a: }', NESTED)) == 'ParseError'
++
++
++def test_r_2c645a157ef6():
++    assert _enc(error_name('sort(`[1, "a"]`)', NESTED)) == 'JMESPathTypeError'
++
++
++def test_r_6c75d70ee647():
++    assert _enc(error_name('sum(`["a"]`)', NESTED)) == 'JMESPathTypeError'
++
++
++def test_r_b448b12418fd():
++    assert _enc(error_name('a.b.c["x"]', NESTED)) == 'ParseError'
++
++
++def test_r_a7dc577db677():
++    with pytest.raises(Exception) as caught:
++        _enc(jmespath.search("abs('x')", NESTED))
++    assert type(caught.value).__name__ == 'JMESPathTypeError'
++
++
++def test_r_3201c574520b():
++    assert _enc(jmespath.compile('a.b').search(NESTED)) == {'$d': [['c', [0, 1, 2, 3, 4, 5]]]}
++
++
++def test_r_f5f6835b4d2c():
++    assert _enc(run('a.b.c[0]', NESTED)) == 0
++
++
++def test_r_4e4de2818135():
++    assert _enc(run('a.b.c[6]', NESTED)) == None
++
++
++def test_r_39e5cf032598():
++    assert _enc(run('a.b.c[::-1]', NESTED)) == [5, 4, 3, 2, 1, 0]
++
++
++def test_r_3bc510c09603():
++    assert _enc(run('a.b.c[5:1:-2]', NESTED)) == [5, 3]
++
++
++def test_r_2e7eba510fa8():
++    assert _enc(run('list[]', NESTED)) == [1, 2, 3, [4, 5], 6]
++
++
++def test_r_09e9c7de93ce():
++    assert _enc(run('list[][0]', NESTED)) == [4]
++
++
++def test_r_0730f639f9a8():
++    assert _enc(run('"obj".k2', NESTED)) == 'v'
++
++
++def test_r_9efcd585db80():
++    assert _enc(run('s', NESTED)) == 'hello'
++
++
++def test_r_3396df523a89():
++    assert _enc(run('missing.x', NESTED)) == None
++
++
++def test_r_db13c9dda53e():
++    assert _enc(run('a.b.c[?@ > `2`]', NESTED)) == [3, 4, 5]
++
++
++def test_r_e756ace14cfa():
++    assert _enc(run('a.b.c[?@ == `2`]', NESTED)) == [2]
++
++
++def test_r_6b22a3892cce():
++    assert _enc(run('s | length(@)', NESTED)) == 5
++
++
++def test_r_c21f90cf68ff():
++    assert _enc(run('t || f', NESTED)) == True
++
++
++def test_r_b8023102c30f():
++    assert _enc(run('!f', NESTED)) == True
++
++
++def test_r_519540763153():
++    assert _enc(run('empty || `5`', NESTED)) == 5
++
++
++def test_r_4536adc37c3e():
++    assert _enc(run('`{"a": 1}`', NESTED)) == {'$d': [['a', 1]]}
++
++
++def test_r_8e00d884d088():
++    assert _enc(run('@', NESTED)) == {'$d': [['a', {'$d': [['b', {'$d': [['c', [0, 1, 2, 3, 4, 5]]]}]]}], ['empty', []], ['f', False], ['list', [[1, 2], [3, [4, 5]], 6]], ['n', None], ['num', {'$f': -3.5}], ['obj', {'$d': [['k1', 1], ['k2', 'v']]}], ['s', 'hello'], ['t', True]]}
++
++
++def test_r_d812c930951b():
++    assert _enc(run('list[0][1]', NESTED)) == 2
++
++
++def test_r_979895c2f0d1():
++    assert _enc(run('*.c', NESTED)) == []
++
++
++def test_r_050066c6c81d():
++    assert _enc(run("s < 'z'", NESTED)) == True
++
++
++def test_r_e1fb1cb00551():
++    assert _enc(run('empty == `[]`', NESTED)) == True
++
++
++def test_r_1fa8d97b4117():
++    assert _enc(run('people[].name', PEOPLE)) == ['a', 'b', 'c', 'd']
++
++
++def test_r_9e3019c8d3ae():
++    assert _enc(run('people[?!age].name', PEOPLE)) == ['c']
++
++
++def test_r_7db2f70f8dcc():
++    assert _enc(run('people[].tags', PEOPLE)) == [['x', 'y'], [], ['z']]
++
++
++def test_r_acdb58c92c42():
++    assert _enc(run('people[?age < `35` && age > `10`].name', PEOPLE)) == ['a', 'b']
++
++
++def test_r_990c1e6c6cec():
++    assert _enc(run('people | [0].name', PEOPLE)) == 'a'
++
++
++def test_r_0173955d6634():
++    assert _enc(run('min_by(people[?age], &age).name', PEOPLE)) == 'b'
++
++
++def test_r_b643a69107b1():
++    assert _enc(run('people[::-1].name', PEOPLE)) == ['d', 'c', 'b', 'a']
++
++
++def test_r_43e10131ed87():
++    assert _enc(run('avg(`[]`)', NESTED)) == None
++
++
++def test_r_781103917152():
++    assert _enc(run('floor(num)', NESTED)) == -4
++
++
++def test_r_e65ec5bb8fad():
++    assert _enc(run("ends_with(s, 'lo')", NESTED)) == True
++
++
++def test_r_68411a982cf6():
++    assert _enc(run("join('', `[]`)", NESTED)) == ''
++
++
++def test_r_f64e5e150290():
++    assert _enc(run('length(obj)', NESTED)) == 2
++
++
++def test_r_dff89dc1b144():
++    assert _enc(run('max(a.b.c)', NESTED)) == 5
++
++
++def test_r_ae7539f17c39():
++    assert _enc(run('merge(obj, `{"k1": 9}`)', NESTED)) == {'$d': [['k1', 9], ['k2', 'v']]}
++
++
++def test_r_5feb69cf6a64():
++    assert _enc(run('reverse(s)', NESTED)) == 'olleh'
++
++
++def test_r_79bb73256f74():
++    assert _enc(run('sum(a.b.c)', NESTED)) == 15
++
++
++def test_r_1a68dfc33e17():
++    assert _enc(run("to_number('12')", NESTED)) == 12
++
++
++def test_r_5585e742d5f7():
++    assert _enc(run('to_string(num)', NESTED)) == '-3.5'
++
++
++def test_r_0e61e7f4946b():
++    assert _enc(run('type(num)', NESTED)) == 'number'
++
++
++def test_r_265c20b879b7():
++    assert _enc(run('type(a.b.c)', NESTED)) == 'array'
++
++
++def test_r_48a241d83d97():
++    assert _enc(run('max_by(`[{"a": 2}, {"a": 5}]`, &a)', NESTED)) == {'$d': [['a', 5]]}
++
++
++def test_r_6b8e7f1fff83():
++    assert _enc(run('sort_by(@, &v)[].k', ITEMS)) == [0, 1, 2, 3, 4, 5]
++
++
++def test_r_330c0722ca09():
++    assert _enc(run('[?v > `0`].k', ITEMS)) == [2, 3, 4, 5]
++
++
++def test_r_eba97690e909():
++    assert _enc(run('map(&v, @)', ITEMS)) == [-3, -1, 1, 3, 5, 7]
++
++
++def test_r_20a749d013ce():
++    assert _enc(compiled('list[]', NESTED)) == ['list[]', [1, 2, 3, [4, 5], 6]]
++
++
++def test_r_b8d24fb0c6f3():
++    assert _enc(compiled('missing', NESTED)) == ['missing', None]
++
++
++def test_r_f366cc6f35e6():
++    assert _enc(ordered('merge(obj, `{"a": 1}`)', dict(NESTED, **PEOPLE))) == ['dict', [{'$t': ['k1', 1]}, {'$t': ['k2', 'v']}, {'$t': ['a', 1]}]]
++
++
++def test_r_1067e2119026():
++    assert _enc(custom('add(num, `1`)', NESTED)) == {'$f': -2.5}
++
++
++def test_r_bd35a68adad8():
++    with pytest.raises(Exception) as caught:
++        _enc(custom('add(`1`)', NESTED))
++    assert type(caught.value).__name__ == 'ArityError'
++
++
++def test_r_2d606cfd1a00():
++    assert _enc(error_name('a.', NESTED)) == 'ParseError'
++
++
++def test_r_e0ac7b97c034():
++    assert _enc(error_name("'unterminated", NESTED)) == 'LexerError'
++
++
++def test_r_992155105310():
++    assert _enc(error_name("abs('x')", NESTED)) == 'JMESPathTypeError'
++
++
++def test_r_7ac5280df659():
++    assert _enc(error_name('@@', NESTED)) == 'ParseError'
++
++
++def test_r_3b62670dc3d7():
++    assert _enc(error_name('!', NESTED)) == 'IncompleteExpressionError'
++
++
++def test_r_a403f1ebaacc():
++    assert _enc(error_name('max_by(`[{"a": "x"}]`, &a)', NESTED)) == None
++
++
++def test_r_8b2ba1e71e0f():
++    assert _enc(error_name('a."b', NESTED)) == 'LexerError'
++
++
++def test_r_307b17e9d97a():
++    assert _enc(error_name('foo.1', NESTED)) == 'ParseError'
++
++
++def test_r_ac207b9cdd6c():
++    with pytest.raises(Exception) as caught:
++        _enc(jmespath.search('nope(@)', NESTED))
++    assert type(caught.value).__name__ == 'UnknownFunctionError'
++
++
++def test_r_19de41eae2e9():
++    assert _enc(jmespath.compile('a.b').expression) == 'a.b'

@@ -1,0 +1,32 @@
+name: verify-check
+# Grades a stored patch with local/verify.py on a GitHub runner (no model calls, no cost),
+# to check the grader itself behaves the same here as offline.
+on:
+  workflow_dispatch:
+    inputs:
+      problem:
+        description: "sample name"
+        default: "jmespath__query-language"
+      patch:
+        description: "patch file in the repository"
+        default: "local/fixtures/jmespath_sample.patch"
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install
+        run: |
+          git clone -q --depth 1 https://github.com/ridgesai/ridges-bench.git "$RUNNER_TEMP/ridges-bench"
+          python local/setup_samples.py "$RUNNER_TEMP/ridges-bench/test-generation" "$RUNNER_TEMP/work"
+      - name: Grade
+        run: |
+          id
+          python local/verify.py "$RUNNER_TEMP/ridges-bench/test-generation/${{ inputs.problem }}" \
+            "$RUNNER_TEMP/work/${{ inputs.problem }}/app" "${{ inputs.patch }}"
