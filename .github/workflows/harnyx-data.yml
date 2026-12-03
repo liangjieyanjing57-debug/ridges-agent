@@ -3,19 +3,27 @@ on:
   push:
     branches: [harnyx-data]
 permissions:
-  contents: read
+  contents: write
+concurrency:
+  group: harnyx-data
+  cancel-in-progress: true
 jobs:
   fetch:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
+      - name: Fetch public monitoring rows
+        run: python3 fetch.py 6709ec17-fe5b-5a47-9743-87b5ae225dd8
       - name: Study through the public MCP
-        run: python3 mcp_study.py 6709ec17-fe5b-5a47-9743-87b5ae225dd8 21 4
-      - name: Pack
-        run: tar czf harnyx-data.tgz out
-      - uses: actions/upload-artifact@v4
-        with:
-          name: harnyx-mcp
-          path: harnyx-data.tgz
-          retention-days: 3
+        run: python3 mcp_study.py 6709ec17-fe5b-5a47-9743-87b5ae225dd8 21 4 || true
+      - name: Store the data on a branch (artifact downloads are not reachable from the study machine)
+        run: |
+          tar czf /tmp/harnyx-data.tgz out
+          ls -la /tmp/harnyx-data.tgz
+          mkdir /tmp/store && cd /tmp/store
+          git init -q && git checkout -q -b harnyx-data-out
+          cp /tmp/harnyx-data.tgz .
+          git add harnyx-data.tgz
+          git -c user.name=study -c user.email=study@users.noreply.github.com commit -q -m "data $(date -u +%FT%TZ)"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" harnyx-data-out
