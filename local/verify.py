@@ -95,6 +95,7 @@ def run_cell(work, pkg_src, imp, suite_dir, prefix):
 
 
 def main(task_dir, app_dir, patch):
+    task_dir, app_dir, patch = (os.path.abspath(x) for x in (task_dir, app_dir, patch))
     envs = dict(l.strip().split("=", 1) for l in open(os.path.join(task_dir, "tests/sample.env")) if "=" in l)
     imp = envs["IMPORT_NAME"]
     mutants = envs["MUTANTS"].strip('"').split()
