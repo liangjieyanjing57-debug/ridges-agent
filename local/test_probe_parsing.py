@@ -95,12 +95,15 @@ for name, reply in shapes.items():
 
 # 7. area plan unusable -> single probe call; no top-up when there are enough probes
 many = [f"slugify('w{i}')" for i in range(200)]
-m = FakeModel(["```python\nfrom textkit import slugify\n```", "no plan here", "```probes\n" + "\n".join(many) + "\n```"])
+m = FakeModel(["```python\nfrom textkit import slugify\n```", "no plan here", "still no plan",
+               "```probes\n" + "\n".join(many) + "\n```"])
 setup, probes = agent.generate_probes(Task(), m, "CONTEXT")
-check("fallback: setup, plan, probe call", len(m.prompts) == 3, len(m.prompts))
+check("fallback: setup, plan, plan again, probe call, edge call", len(m.prompts) == 5, len(m.prompts))
+check("plan asked again when it has too few areas", "fewer than 6 AREA lines" in m.prompts[2], m.prompts[2][-200:])
 check("setup and probes returned", setup.startswith("from textkit import slugify\n") and "def attrs_of(" in setup
-      and probes == many, (setup, len(probes)))
-check("probe call shows the setup", "from textkit import slugify" in m.prompts[2] and "step 2 of 2" in m.prompts[2])
+      and probes[:len(many)] == many, (setup, len(probes)))
+check("probe call shows the setup", "from textkit import slugify" in m.prompts[3] and "step 2 of 2" in m.prompts[3])
+check("fallback also runs the edge round", "normal use never goes" in m.prompts[4], m.prompts[4][-200:])
 
 # 7b. area plan -> one call per area, probes kept in area order, blocks closed early and prose between them
 plan = "1. AREA: slugs | slugify | basics\n- **AREA**: options | slugify(sep=...) | separators\nAREA: errors | x | y\n"
@@ -117,14 +120,14 @@ check("after areas: one edge call, no single probe call",
       len(m.prompts) == 3 and "normal use never goes" in m.prompts[2], len(m.prompts))
 
 # 8. few probes -> one top-up call; duplicates dropped
-m = FakeModel(["```python\nfrom textkit import slugify\n```", "", "```probes\nslugify('a')\nslugify('b')\n```",
+m = FakeModel(["```python\nfrom textkit import slugify\n```", "", "", "```probes\nslugify('a')\nslugify('b')\n```",
                "```probes\nslugify('b')\nslugify('c')\n```"])
 setup, probes = agent.generate_probes(Task(), m, "CONTEXT")
-check("top-up call when probes are few", len(m.prompts) == 4 and "far too few" in m.prompts[3], len(m.prompts))
-check("top-up adds only new probes", probes == ["slugify('a')", "slugify('b')", "slugify('c')"], probes)
+check("top-up call when probes are few", len(m.prompts) == 6 and "far too few" in m.prompts[4], len(m.prompts))
+check("top-up adds only new probes", probes[:3] == ["slugify('a')", "slugify('b')", "slugify('c')"], probes)
 
 # 9. setup reply that already contains probes: they are kept
-m = FakeModel(["```python\nfrom textkit import slugify\n```\n```probes\nslugify('x')\n```", "",
+m = FakeModel(["```python\nfrom textkit import slugify\n```\n```probes\nslugify('x')\n```", "", "",
                "```probes\n" + "\n".join(many) + "\n```"])
 setup, probes = agent.generate_probes(Task(), m, "CONTEXT")
 check("probes written early are kept", probes[0] == "slugify('x')" and len(probes) == 201, probes[:2])

@@ -2754,17 +2754,21 @@ def generate_probes(task, model, context):
     probes = _probe_lines("\n".join(early).split("\n")) if early else []
     areas = parse_areas(model.chat(areas_prompt(task, context, setup), max_tokens=1500))
     log(f"areas: {len(areas)}")
+    if len(areas) < 3 and not model.blocked:
+        # One short reply can collapse the whole library into a single area; ask once more before falling back.
+        retry = areas_prompt(task, context, setup)
+        retry[-1] = {"role": "user", "content": retry[-1]["content"] + (
+            "\nA previous answer gave fewer than 6 AREA lines. Write 6 to 12 lines, each starting with AREA:.")}
+        again = parse_areas(model.chat(retry, max_tokens=1500))
+        log(f"areas again: {len(again)}")
+        if len(again) > len(areas):
+            areas = again
     if len(areas) >= 3:
         setup, more = probes_by_area(task, model, context, setup, areas, probes)
         probes += more
         log(f"probes from areas: {len(probes)}; setup now {len(setup.splitlines())} lines")
         if probes:
-            setup, probes = edge_probes(task, model, context, setup, probes)
-            more = default_probes(task, probes)
-            shared = shared_probes(task, probes + more)
-            if more or shared:
-                log(f"automatic probes: {len(more)} default-built objects, {len(shared)} shared inputs")
-            return setup, probes + more + shared
+            return finish_probes(task, model, context, setup, probes)
     reply = model.chat(probes_prompt(task, context, setup), max_tokens=14000)
     known = set(probes)
     probes += [p for p in _probe_lines(probe_text_of(reply).split("\n")) if p not in known]
@@ -2781,7 +2785,17 @@ def generate_probes(task, model, context):
     if not probes:
         log(f"probes unusable; reply starts: {response_head(reply, 600)}")
         return None, []
-    return setup, probes
+    return finish_probes(task, model, context, setup, probes)
+
+
+def finish_probes(task, model, context, setup, probes):
+    """Edge round plus the automatic probes; both probe paths end here so neither skips them."""
+    setup, probes = edge_probes(task, model, context, setup, probes)
+    more = default_probes(task, probes)
+    shared = shared_probes(task, probes + more)
+    if more or shared:
+        log(f"automatic probes: {len(more)} default-built objects, {len(shared)} shared inputs")
+    return setup, probes + more + shared
 
 
 DEFAULT_PROBES_MAX = 60
