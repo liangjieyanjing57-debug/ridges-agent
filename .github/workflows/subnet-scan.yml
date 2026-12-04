@@ -1,0 +1,32 @@
+name: subnet-scan
+on:
+  push:
+    branches: [subnet-scan]
+permissions:
+  contents: write
+concurrency:
+  group: subnet-scan
+  cancel-in-progress: true
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: pip install -q bittensor==11.3.8
+      - name: Scan the chain
+        run: python scan.py
+      - name: Store the result on a branch
+        if: always()
+        run: |
+          mkdir -p out && tar czf /tmp/subnets.tgz out
+          mkdir /tmp/store && cd /tmp/store
+          git init -q && git checkout -q -b subnet-scan-out
+          cp /tmp/subnets.tgz .
+          git add subnets.tgz
+          git -c user.name=scan -c user.email=scan@users.noreply.github.com commit -q -m "scan $(date -u +%FT%TZ)"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" subnet-scan-out
