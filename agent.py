@@ -559,7 +559,7 @@ def context_sources(task):
 def build_context(task):
     parts = []
     task.api = api_summary(task)
-    NAMES_OK["compile"] = bool(re.search(r"^compile\(", task.api or "", re.M))
+    NAMES_OK["compile"] = bool(re.search(r"^(?:def\s+)?compile\(", task.api or "", re.M))
     if NAMES_OK["compile"]:
         log("the package exports compile(): a bare compile( names it, so it is allowed")
     if task.api:
@@ -2000,6 +2000,69 @@ def site_span(source, site):
     return None
 
 
+def where_it_matters(source, site, span):
+    """For a changed module-level constant: the lines inside functions that read it. For a changed default value:
+    the calls in the same file that leave that argument out. [(function name, line)]; [] when neither applies."""
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return []
+    ranges = _func_ranges(tree)
+    out = []
+    if span and span[2] is None:
+        names = set()
+        for stmt in tree.body:
+            if isinstance(stmt, (ast.Assign, ast.AnnAssign)) and stmt.lineno <= span[0] <= (stmt.end_lineno or 0):
+                targets = stmt.targets if isinstance(stmt, ast.Assign) else [stmt.target]
+                names |= {t.id for t in targets if isinstance(t, ast.Name)}
+        if not names:
+            return []
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Name) and node.id in names and isinstance(node.ctx, ast.Load):
+                owner = _owner(ranges, node.lineno)
+                if owner is not None:
+                    out.append((owner, node.lineno))
+    elif site and site[1] == "default":
+        func = None
+        for k, node in enumerate(ast.walk(tree)):
+            if k == site[0]:
+                func = node
+                break
+        if not isinstance(func, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            return []
+        a = func.args
+        positional = a.posonlyargs + a.args
+        defaults = [(positional[len(positional) - len(a.defaults) + i], i) for i in range(len(a.defaults))]
+        kw = [(arg, len(a.defaults) + i) for i, arg in enumerate(a.kwonlyargs) if a.kw_defaults[i] is not None]
+        param, position = None, None
+        for arg, index in defaults + kw:
+            if index == site[2]:
+                param = arg.arg
+                position = positional.index(arg) if arg in positional else None
+        if param is None:
+            return []
+        method = bool(positional) and positional[0].arg in ("self", "cls")
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            called = node.func.id if isinstance(node.func, ast.Name) else (
+                node.func.attr if isinstance(node.func, ast.Attribute) else None)
+            if called != func.name:
+                continue
+            given = len(node.args) + (1 if method and isinstance(node.func, ast.Attribute) else 0)
+            if any(k.arg == param for k in node.keywords) or (position is not None and given > position):
+                continue
+            owner = _owner(ranges, node.lineno)
+            if owner is not None:
+                out.append((owner, node.lineno))
+    seen, unique = set(), []
+    for item in out:
+        if item not in seen:
+            seen.add(item)
+            unique.append(item)
+    return unique[:6]
+
+
 def function_source(source, line, limit=70):
     """The innermost function around line, with that line marked by '>>', at most limit lines."""
     try:
@@ -2334,8 +2397,9 @@ def edge_probes_prompt(task, context, setup, probes):
             "above.\n"
             "5. Character and type edges: underscores, hyphens, apostrophes, unicode letters, whitespace-only text; "
             "floats where ints are usual and the reverse; True/False next to 1/0; None where allowed.\n"
-            "6. Combinations: several options together, nested inputs, operators inside grouping, the same object "
-            "used twice in one input.\n"
+            "6. Combinations: several options together, nested inputs, operators inside grouping, and the same "
+            "object used twice in one input, built once (a tuple and a list), for example "
+            "(lambda shared: f([shared, shared]))((1, 2)).\n"
             "Write 60 to 150 probes that the sample above does not already cover. Check each call against the "
             "signatures in the repository material. Write NO helper functions: use only the names in the setup "
             "and the public API, with literal arguments. Reply with one ```probes block: one complete expression "
@@ -2526,6 +2590,27 @@ def split_reply(reply):
     return "\n\n".join(additions), _probe_lines(probes)
 
 
+SETUP_FIX_TRIES = 8
+
+
+def runnable(task, setup, base):
+    """setup with the statements that fail to run removed one by one; base when that does not converge."""
+    if not getattr(task, "src_root", None) or setup == base:
+        return setup
+    current = setup
+    for _try in range(SETUP_FIX_TRIES):
+        got = _record_once(task, current, ["0"], "chk")
+        if "setup_error" not in got:
+            return current
+        fixed = fix_setup_error(current, got)
+        if not fixed or fixed == current:
+            break
+        log(f"setup addition removed: it fails to run ({got['setup_error'][:140]})")
+        current = fixed
+    log("setup additions still fail to run; keeping the setup without them")
+    return base
+
+
 def merge_setup(task, setup, additions, probes):
     """Append helper code to the setup. A statement that breaks the setup rules, or does not compile, is dropped on
     its own (the rest is kept); values built by calls become lazy. Returns (setup, probes)."""
@@ -2556,7 +2641,8 @@ def merge_setup(task, setup, additions, probes):
     if not problems:
         if lazy:
             log(f"setup additions made lazy: {lazy[:10]}")
-        return merged, out
+        checked = runnable(task, merged, setup)
+        return (checked, out) if checked != setup else (setup, probes)
     # Something only fails together with the rest: add the statements one at a time instead.
     base_problems = setup_problems(task, setup)
     if base_problems:
@@ -2582,7 +2668,8 @@ def merge_setup(task, setup, additions, probes):
     merged, out, lazy = lazify(current + "\n", probes)
     if setup_problems(task, merged):
         return setup, probes
-    return merged, out
+    checked = runnable(task, merged, setup)
+    return (checked, out) if checked != setup else (setup, probes)
 
 
 def import_module_of(task):
@@ -2657,7 +2744,11 @@ def generate_probes(task, model, context):
         log(f"probes from areas: {len(probes)}; setup now {len(setup.splitlines())} lines")
         if probes:
             setup, probes = edge_probes(task, model, context, setup, probes)
-            return setup, probes
+            more = default_probes(task, probes)
+            shared = shared_probes(task, probes + more)
+            if more or shared:
+                log(f"automatic probes: {len(more)} default-built objects, {len(shared)} shared inputs")
+            return setup, probes + more + shared
     reply = model.chat(probes_prompt(task, context, setup), max_tokens=14000)
     known = set(probes)
     probes += [p for p in _probe_lines(probe_text_of(reply).split("\n")) if p not in known]
@@ -2675,6 +2766,65 @@ def generate_probes(task, model, context):
         log(f"probes unusable; reply starts: {response_head(reply, 600)}")
         return None, []
     return setup, probes
+
+
+DEFAULT_PROBES_MAX = 60
+
+
+def default_probes(task, probes):
+    """attrs_of(Name()) for each public class in the API summary whose constructor needs no argument: a changed
+    default value then shows up in the recorded attributes."""
+    out = []
+    known = set(probes)
+    for line in (getattr(task, "api", "") or "").splitlines():
+        m = re.match(r"class (\w+)\(([^)]*)\)\((.*?)\)(?::|$)", line)
+        if not m or m.group(1).startswith("_") or "ABC" in m.group(2).split(", "):
+            continue
+        params = m.group(3).strip()
+        if params == "...":
+            continue
+        needed = False
+        for part in [x.strip() for x in params.split(",")] if params else []:
+            if not part or part in ("/", "*") or part.startswith("*") or "=" in part:
+                continue
+            needed = True
+            break
+        if needed:
+            continue
+        probe = f"attrs_of({m.group(1)}())"
+        if probe not in known:
+            out.append(probe)
+        if len(out) >= DEFAULT_PROBES_MAX:
+            break
+    return out
+
+
+SHARED_PROBES_MAX = 60
+
+
+def shared_probes(task, probes):
+    """For each public function that needs exactly one argument: call it with inputs that hold the same object
+    twice (a tuple, a list, inside a dict), built once. Code that caches or reuses what it has already seen
+    behaves differently on such inputs."""
+    out = []
+    known = set(probes)
+    for line in (getattr(task, "api", "") or "").splitlines():
+        m = re.match(r"def (\w+)\((.*)\)\s*$", line)
+        if not m or m.group(1).startswith("_"):
+            continue
+        params = [x.strip() for x in m.group(2).split(",")] if m.group(2).strip() else []
+        required = [x for x in params if x and x not in ("/", "*") and not x.startswith("*") and "=" not in x]
+        if len(required) != 1 or not params or params[0] != required[0]:
+            continue
+        name = m.group(1)
+        for probe in (f"(lambda shared: {name}([shared, shared]))((1, 2))",
+                      f"(lambda shared: {name}({{'a': shared, 'b': [shared]}}))((1, 2))",
+                      f"(lambda shared: {name}([shared, [shared]]))([1, 2])"):
+            if probe not in known:
+                out.append(probe)
+        if len(out) >= SHARED_PROBES_MAX:
+            break
+    return out
 
 
 def edge_probes(task, model, context, setup, probes):
@@ -3009,6 +3159,21 @@ def characterize(task, model, context, suite):
                 reached.append(a)
                 continue
             seen = ran.get(os.path.realpath(a["path"]), set())
+            uses = where_it_matters(a.get("source") or "", a.get("site"), span)
+            if uses:
+                # The change only matters where the constant is read, or where the argument is left out.
+                kind = "constant" if span[2] is None else "default value"
+                rows = []
+                for owner, line in uses[:3]:
+                    run_note = "a probe runs it" if line in seen else "NO probe runs it"
+                    code = function_source(a.get("source") or "", line, 40)
+                    rows.append(f"- {owner}() line {line} ({run_note}):\n```python\n{code}\n```")
+                hit = any(line in seen for _owner_name, line in uses)
+                (reached if hit else unreached).append(a)
+                notes[a["diff"]] = (f"This changes a {kind}. It only matters at these places (line marked >>):\n"
+                                    + "\n".join(rows) + "\nWrite probes that go through one of these places with "
+                                    "inputs for which the changed value gives a different result.")
+                continue
             if any(line in seen for line in range(span[0], span[1] + 1)):
                 reached.append(a)
                 notes[a["diff"]] = ("A current probe already runs this line, but no recorded result changed: "
@@ -3382,7 +3547,7 @@ def find_survivor_mutants(task, suite, limit):
             if res is not None and not failing_ids(res) and rc == 0:
                 span = site_span(src, site)
                 survivors.append({"diff": mutant_diff(rt_cache[path], mutated, os.path.relpath(path, task.repo)),
-                                  "path": path, "mutated": mutated, "span": span, "source": src})
+                                  "path": path, "mutated": mutated, "span": span, "source": src, "site": site})
         finally:
             shutil.rmtree(vsrc, ignore_errors=True)
     log(f"mutation check: tried={tried} undetected={len(survivors)}")
