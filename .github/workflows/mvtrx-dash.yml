@@ -1,0 +1,32 @@
+name: mvtrx-dash
+on:
+  push:
+    branches: [mvtrx-dash]
+permissions:
+  contents: write
+concurrency:
+  group: mvtrx-dash
+  cancel-in-progress: true
+jobs:
+  pull:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: pip install -q bittensor==11.3.8
+      - name: Pull dashboard and chain data
+        run: python dash.py
+      - name: Store the result on a branch
+        if: always()
+        run: |
+          mkdir -p out && tar czf /tmp/dash.tgz out
+          mkdir /tmp/store && cd /tmp/store
+          git init -q && git checkout -q -b mvtrx-dash-out
+          cp /tmp/dash.tgz .
+          git add dash.tgz
+          git -c user.name=scan -c user.email=scan@users.noreply.github.com commit -q -m "mvtrx dash $(date -u +%FT%TZ)"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" mvtrx-dash-out
