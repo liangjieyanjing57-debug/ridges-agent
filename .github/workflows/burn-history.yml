@@ -1,0 +1,32 @@
+name: burn-history
+on:
+  push:
+    branches: [burn-history]
+permissions:
+  contents: write
+concurrency:
+  group: burn-history
+  cancel-in-progress: true
+jobs:
+  history:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: pip install -q bittensor==11.3.8
+      - name: Read past registration prices
+        run: python burnhist.py
+      - name: Store the result on a branch
+        if: always()
+        run: |
+          mkdir -p out && tar czf /tmp/burn.tgz out
+          mkdir /tmp/store && cd /tmp/store
+          git init -q && git checkout -q -b burn-history-out
+          cp /tmp/burn.tgz .
+          git add burn.tgz
+          git -c user.name=scan -c user.email=scan@users.noreply.github.com commit -q -m "burn history $(date -u +%FT%TZ)"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" burn-history-out
