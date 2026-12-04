@@ -259,7 +259,45 @@
     "/adframe.js", "/banner_ads.js", "/adv/banner.gif", "/doubleclick.js", "/googleads.js", "/prebid.js", "/analytics.js", "/ga.js", "/gtag/js",
     "/gtm.js", "/fbevents.js", "/pixel.gif", "/tracking.js", "/beacon.js", "/collect?v=1&tid=UA-1-1", "/ad_banner.png", "/ads/300x250.png",
     "/sponsor.js", "/popunder.js", "/cookieconsent.min.js", "/cookie-law-info.js", "/onetrust.js", "/cookie-banner.js", "/gdpr.js",
-    "/adblock-detect.js", "/fuckadblock.js", "/ads/ads.js?adtype=banner", "/ad?ad_unit=1", "/advert/", "/affiliate.js", "/stats.php", "/piwik.js", "/matomo.js"];
+    "/adblock-detect.js", "/fuckadblock.js", "/ads/ads.js?adtype=banner", "/ad?ad_unit=1", "/advert/", "/affiliate.js", "/stats.php", "/piwik.js", "/matomo.js",
+    "/adsense.js", "/adserver.js", "/advertising.js", "/js/ads.js", "/banners/ad.gif", "/show_ads.js", "/pubads.js", "/gpt.js", "/criteo.js", "/taboola.js",
+    "/outbrain.js", "/hotjar.js", "/clarity.js", "/mixpanel.js", "/segment.js", "/amplitude.js", "/heap.js", "/optimizely.js", "/newrelic.js",
+    "/consent.js", "/cmp.js", "/cookiebot.js", "/uc.js", "/didomi.js", "/trustarc.js", "/osano.js", "/cookie-notice.js", "/cookieconsent.js",
+    "/wp-content/plugins/cookie-notice/js/front.js", "/youtubei/v1/player/ad_break", "/api/stats/ads", "/pagead/viewthroughconversion/1/",
+    "/ptracking", "/log_event", "/generate_204", "/adview", "/sw.js", "/favicon.ico"];
+
+  var COSMETIC = ["div.ad", "div.ads", "div.advert", "div.advertisement", "div.ad-banner", "div.ad-container", "div.ad-slot", "div.adsbox",
+    "div.sponsored", "div.banner-ad", "div#ad", "div#ads", "div#banner_ad", "div#adsense", "ins.adsbygoogle", "div[data-ad-slot]",
+    "div.cookie-banner", "div#cookie-notice", "div.cc-window", "div#onetrust-banner-sdk", "div.cookie-consent", "div#CybotCookiebotDialog",
+    "div.gdpr", "div.qc-cmp2-container", "div.fc-consent-root", "div#cookie-law-info-bar", "div.cookie-notice", "div#gdpr-cookie-message",
+    "div.video-ads", "div.ytp-ad-module", "div#player-ads", "div.adthrive", "div.taboola", "div.OUTBRAIN", "div#google_ads_iframe_1",
+    "div.pub_300x250", "div.textads", "div.adsbygoogle", "div#ad-top", "div.sidebar-ad", "div.ad-wrapper", "div.amp-ad", "div.promoted"];
+  function mk(sel) {
+    var m = sel.match(/^([a-z0-9-]+)(?:#([\w-]+))?(?:\.([\w.-]+))?(?:\[([\w-]+)\])?$/i);
+    var el = document.createElement(m ? m[1] : "div");
+    if (m && m[2]) el.id = m[2];
+    if (m && m[3]) el.className = m[3].split(".").join(" ");
+    if (m && m[4]) el.setAttribute(m[4], "1");
+    el.textContent = "x";
+    el.style.width = "20px"; el.style.height = "20px";
+    return el;
+  }
+  async function cosmeticProbe() {
+    var box = document.createElement("div");
+    box.setAttribute("data-lab", "probe");
+    var items = COSMETIC.map(function (sel) { var e = mk(sel); box.appendChild(e); return [sel, e]; });
+    (document.body || document.documentElement).appendChild(box);
+    await new Promise(function (r) { requestAnimationFrame(function () { requestAnimationFrame(function () { setTimeout(r, 400); }); }); });
+    var out = {};
+    items.forEach(function (it) {
+      var cs = getComputedStyle(it[1]);
+      var v = cs.display + "/" + cs.visibility + "/" + it[1].offsetHeight + (it[1].isConnected ? "" : "/removed");
+      if (v !== "block/visible/20" && v !== "inline/visible/0") out[it[0]] = v; else out[it[0]] = "ok";
+      if (it[0].indexOf("ins.") === 0) out[it[0]] = v;
+    });
+    box.remove();
+    return out;
+  }
 
   async function probeFetch(path) {
     var t = performance.now();
@@ -360,6 +398,8 @@
       probes["cors 127.0.0.1"] = await (async function () { try { var r = await withTimeout(fetch("https://127.0.0.1:" + location.port + location.pathname, { mode: "cors", cache: "no-store" }), 2500, "t"); return r && r.timeout ? "timeout" : "s" + r.status; } catch (e) { return "X:" + cut(e.message, 40); } })();
     } catch (x) { probes.err = String(x); }
     out.probes = probes;
+    try { out.cosmetic = await withTimeout(cosmeticProbe(), 3000, "cos"); } catch (x) { out.cosmetic = String(x); }
+    try { out.idb = await withTimeout(indexedDB.databases().then(function (l) { return l.map(function (x) { return x.name; }); }), 1500, "idb"); } catch (x) { out.idb = String(x); }
     try { out.rtc = await withTimeout(rtcReport(), 2500, "rtc"); } catch (x) { out.rtc = String(x); }
     try { out.voices = await withTimeout(voicesReport(), 1500, "voices"); } catch (x) {}
     out.resources = resources.slice();
