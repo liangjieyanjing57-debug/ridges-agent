@@ -37,6 +37,10 @@ async def one(c, s, sem, names, prices):
             except Exception as e:
                 row["shares_err"] = repr(e)[:300]
                 await asyncio.sleep(2)
+        try:
+            row["identity"] = await c.read("subnet_identity", netuid=s.netuid)
+        except Exception as e:
+            row["identity_err"] = repr(e)[:300]
         for attempt in range(3):
             try:
                 mg = await c.read("metagraph", netuid=s.netuid)
