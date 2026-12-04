@@ -14,9 +14,22 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Fetch public monitoring rows
-        run: python3 fetch.py 6709ec17-fe5b-5a47-9743-87b5ae225dd8
+        run: |
+          BATCH=$(python3 - <<'PY'
+          import json, urllib.request
+          req = urllib.request.Request("https://api.harnyx.ai/v1/monitoring/miner-task-batches?limit=20", headers={"Accept": "application/json", "User-Agent": "harnyx-study/1"})
+          data = json.loads(urllib.request.urlopen(req, timeout=60).read())
+          for b in data.get("batches", []):
+              print(b.get("batch_id"), b.get("status"), b.get("cutoff_at"), file=__import__("sys").stderr)
+          pick = [b for b in data.get("batches", []) if str(b.get("cutoff_at", "")).startswith("2026-12-03T15:00")]
+          print(pick[0]["batch_id"] if pick else "")
+          PY
+          )
+          echo "batch=$BATCH"
+          echo "BATCH=$BATCH" >> "$GITHUB_ENV"
+          python3 fetch.py $BATCH
       - name: Study through the public MCP
-        run: python3 mcp_study.py 6709ec17-fe5b-5a47-9743-87b5ae225dd8 21 4 || true
+        run: python3 mcp_study.py "$BATCH" 21 4 || true
       - name: Store the data on a branch (artifact downloads are not reachable from the study machine)
         run: |
           tar czf /tmp/harnyx-data.tgz out
