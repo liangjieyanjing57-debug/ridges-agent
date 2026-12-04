@@ -11,7 +11,7 @@ import urllib.request
 import bittensor as bt
 
 # netuid -> sampling step in blocks (360 blocks = one adjustment interval, about 72 minutes)
-NETS = {79: 60}
+NETS = {101: 60, 22: 60}   # was {79: 60}
 DAYS = int(os.environ.get("DAYS", "7"))
 
 
