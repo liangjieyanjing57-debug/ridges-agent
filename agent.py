@@ -1034,7 +1034,7 @@ def run_suite(task, suite, variant_src=None, timeout=None, stop_first=False):
             cmd.append("-x")
         t0 = time.time()
         try:
-            p = subprocess.run(cmd, cwd=tmp, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            p = subprocess.run(limited(cmd), cwd=tmp, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                timeout=timeout)
             rc, out = p.returncode, p.stdout.decode("utf-8", "replace")
         except subprocess.TimeoutExpired:
@@ -1943,8 +1943,8 @@ def _record_once(task, setup, probes, tag, first_path=None, cover_root=None):
             if os.path.exists(out):
                 os.remove(out)
             try:
-                subprocess.run([sys.executable, script, spec, out], cwd=home, env=env, timeout=RECORD_CHUNK_SECONDS,
-                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                subprocess.run(limited([sys.executable, script, spec, out]), cwd=home, env=env,
+                               timeout=RECORD_CHUNK_SECONDS, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             except subprocess.TimeoutExpired:
                 pass
             got = []
@@ -2095,6 +2095,9 @@ def record_probes(task, setup, probes):
     for a, b in zip(first["records"], second["records"]):
         same = (a["kind"], a.get("value"), a.get("exc")) == (b["kind"], b.get("value"), b.get("exc"))
         if a["kind"] == "skip" or not same:
+            continue
+        # MemoryError and RecursionError depend on the machine's limits, not on the code: never assert them.
+        if a["kind"] == "raises" and a.get("exc") in ("MemoryError", "RecursionError"):
             continue
         if a["kind"] == "raises" and (a.get("exc") in PROBE_OWN_ERRORS or (
                 a.get("exc") == "AttributeError" and a.get("where") == "probe")):
@@ -2390,7 +2393,8 @@ def edge_probes_prompt(task, context, setup, probes):
             "scope and write probes for these, across every public function, class and method in scope:\n"
             "1. Every `raise` in the code in scope: find the arguments that trigger it (wrong lengths, invalid "
             "values, unknown keyword arguments, wrong types, missing items) and write a probe that makes it raise.\n"
-            "2. Sizes: empty inputs, exactly one item, two items; zero, one, negative, very large numbers.\n"
+            "2. Sizes: empty inputs, exactly one item, two items; zero, one, negative and very large numbers as "
+            "values (never build anything with more than 10,000 items).\n"
             "3. Defaults: call functions and build objects with their default arguments only. For objects, record "
             "their public attributes with attrs_of(obj), which is already in the setup.\n"
             "4. Boundaries: for each comparison or threshold in the code, values exactly at it, one below and one "
@@ -2670,6 +2674,18 @@ def merge_setup(task, setup, additions, probes):
         return setup, probes
     checked = runnable(task, merged, setup)
     return (checked, out) if checked != setup else (setup, probes)
+
+
+CHILD_MEMORY_KB = 1024 * 1024  # address-space cap for each child that runs model-written code
+
+
+def limited(cmd):
+    """cmd run under the child memory cap (prlimit when present, else a shell ulimit)."""
+    if shutil.which("prlimit"):
+        return ["prlimit", f"--as={CHILD_MEMORY_KB * 1024}", "--"] + list(cmd)
+    if shutil.which("bash"):
+        return ["bash", "-c", f"ulimit -v {CHILD_MEMORY_KB} && exec \"$@\"", "limited"] + list(cmd)
+    return list(cmd)
 
 
 def import_module_of(task):
@@ -3403,7 +3419,7 @@ def repo_tests_failures(task, variant_src=None, timeout=90):
         cmd = [sys.executable, "-m", "pytest", tdir, "-q", "-p", "no:cacheprovider", "-c", os.devnull,
                "--rootdir", tmp, "--import-mode=importlib", "--junitxml", junit]
         try:
-            subprocess.run(cmd, cwd=tmp, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            subprocess.run(limited(cmd), cwd=tmp, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                            timeout=timeout)
         except subprocess.TimeoutExpired:
             return None
@@ -3579,7 +3595,8 @@ def grader_like_run(task, suite):
                        capture_output=True)
         os.chmod(work, 0o755)
         q = lambda x: "'" + x.replace("'", "'\\''") + "'"  # noqa: E731
-        cmd = (f"cd {q(work)} && HOME={q(work + '/tmp')} TMPDIR={q(work + '/tmp')} PYTHONHASHSEED=0 "
+        cmd = (f"ulimit -v {CHILD_MEMORY_KB}; cd {q(work)} && HOME={q(work + '/tmp')} TMPDIR={q(work + '/tmp')} "
+               "PYTHONHASHSEED=0 "
                f"PYTHONDONTWRITEBYTECODE=1 PYTHONPATH={q(work + '/src')} {q(sys.executable)} -m pytest {q(sdir)} "
                f"-q -p no:cacheprovider -c /dev/null --rootdir={q(work)} --junitxml={q(work + '/out/junit.xml')}")
         p = subprocess.run(["timeout", "-k", "5", "60", "su", "-s", "/bin/bash", "nobody", "-c", cmd],
