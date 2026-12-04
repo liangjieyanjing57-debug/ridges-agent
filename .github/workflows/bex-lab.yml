@@ -1,0 +1,58 @@
+name: bex-lab
+on:
+  push:
+    branches: [bex-lab]
+permissions:
+  contents: write
+concurrency:
+  group: bex-lab
+  cancel-in-progress: true
+env:
+  IMAGE: redteamsubnet61/rest-bex-challenge@sha256:1be2236585bc10012b14e91caaa9f37d7b61d5004976fdeab02faea249e089bb
+jobs:
+  lab:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pull the production challenge image (1.0.0, pinned by digest)
+        run: docker pull "$IMAGE"
+      - name: Start the challenge API
+        run: |
+          KEY="lab-$(openssl rand -hex 12)"
+          echo "KEY=$KEY" >> "$GITHUB_ENV"
+          docker run -d --name bex --shm-size=2g \
+            --tmpfs /run/exc:rw,exec,mode=1777,size=6g \
+            -e BEX_CHALLENGE_API_KEY="$KEY" -e CHALLENGE_API_KEY="$KEY" \
+            -p 10001:10001 "$IMAGE"
+          for i in $(seq 1 90); do
+            if curl -sf http://127.0.0.1:10001/ping >/dev/null; then echo "API up after $i tries"; break; fi
+            sleep 2
+          done
+          docker logs bex 2>&1 | tail -25
+      - name: Copy the lab in and run the task
+        run: |
+          docker cp lab bex:/lab
+          docker exec -e LAB_KEY="$KEY" bex bash /lab/task.sh 2>&1 | tee task.log
+      - name: Collect output
+        if: always()
+        run: |
+          mkdir -p out
+          docker cp bex:/out/. out/ || true
+          docker cp bex:/app/rest-bex-challenge/templates out/image_templates || true
+          docker cp bex:/app/rest-bex-challenge/extensions.yml out/image_extensions.yml || true
+          docker cp bex:/app/rest-bex-challenge/api/endpoints/challenge out/image_challenge_code || true
+          cp task.log out/ || true
+          docker logs bex > out/api.log 2>&1 || true
+          tar czf /tmp/lab.tgz out
+          ls -la out | head -30
+          du -sh out
+      - name: Store the result on a branch
+        if: always()
+        run: |
+          mkdir /tmp/store && cd /tmp/store
+          git init -q && git checkout -q -b bex-lab-out
+          cp /tmp/lab.tgz .
+          git add lab.tgz
+          git -c user.name=lab -c user.email=lab@users.noreply.github.com commit -q -m "bex lab $(date -u +%FT%TZ)"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" bex-lab-out
