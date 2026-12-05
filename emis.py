@@ -1,15 +1,13 @@
-"""Actual alpha emission per block for every subnet (halvings), plus per-UID Emission for candidates. Output: out/emis.json"""
+"""Daily alpha price (tao_in/alpha_in) for candidate subnets over 30 days, plus SDK price. Output: out/emis.json"""
 import asyncio, json, os, time, traceback
 import bittensor as bt
 from bittensor._generated import storage as st
 
 SM = st.SubtensorModule
-CAND = [4, 11, 19, 36, 42, 51, 53, 56, 61, 64, 107, 110, 118, 124, 128]
+CAND = [19, 36, 51, 64, 4, 56, 124, 11]
 
 
 def num(x):
-    if x is None or isinstance(x, (int, float, str)):
-        return x
     for a in ("rao", "value"):
         if hasattr(x, a):
             try:
@@ -18,51 +16,35 @@ def num(x):
                 pass
     if isinstance(x, dict) and "bits" in x:
         return x["bits"] / 2**32
-    if isinstance(x, (list, tuple)):
-        return [num(y) for y in x]
     try:
         return int(x)
     except Exception:
         return str(x)
 
 
-async def snap(c, block, nets):
-    v = await c.at(block)
-    items = {"aoe": SM.SubnetAlphaOutEmission, "aie": SM.SubnetAlphaInEmission, "tie": SM.SubnetTaoInEmission,
-             "A": SM.SubnetAlphaIn, "O": SM.SubnetAlphaOut, "T": SM.SubnetTAO, "tempo": SM.Tempo,
-             "ew": SM.SubnetEmissionWeights}
-    res = {}
-    for k, it in items.items():
-        try:
-            vals = await c.query_batch(it, [[n] for n in nets], block=block)
-            res[k] = {n: num(x) for n, x in zip(nets, vals)}
-        except Exception as e:  # noqa: BLE001
-            res[k] = {"err": repr(e)[:200]}
-    return res
-
-
 async def main():
-    out = {"started": time.strftime("%FT%TZ", time.gmtime())}
+    out = {"started": time.strftime("%FT%TZ", time.gmtime()), "series": {}}
     try:
-        async with bt.Client("finney") as c:
+        async with bt.Client("archive") as c:
             head = await c.block()
             out["head"] = head
-            subs = await c.read("subnets")
-            nets = sorted(s.netuid for s in subs if s.netuid != 0)
-            out["now"] = await snap(c, head, nets)
-            out["day_ago"] = await snap(c, head - 7200, nets)
-            v = await c.at(head)
-            em = {}
-            for n in CAND:
-                try:
-                    em[n] = num(await v.query(SM.Emission, [n]))
-                except Exception as e:  # noqa: BLE001
-                    em[n] = repr(e)[:200]
-            out["uid_emission"] = em
+            for d in range(0, 31):
+                b = head - d * 7200
+                v = await c.at(b)
+                row = {}
+                for n in CAND:
+                    try:
+                        t, a, mp = await asyncio.gather(v.query(SM.SubnetTAO, [n]), v.query(SM.SubnetAlphaIn, [n]),
+                                                        v.query(SM.SubnetMovingPrice, [n]))
+                        row[n] = [num(t), num(a), num(mp)]
+                    except Exception as e:  # noqa: BLE001
+                        row[n] = repr(e)[:120]
+                out["series"][b] = row
             try:
-                out["block_emission"] = num(await v.query(SM.BlockEmission, []))
+                v = await c.at(head)
+                out["sdk_subnet19"] = json.loads(json.dumps(await v.read("subnet", netuid=19), default=lambda o: getattr(o, "__dict__", str(o))))
             except Exception as e:  # noqa: BLE001
-                out["block_emission"] = repr(e)[:200]
+                out["sdk_subnet19"] = repr(e)[:300]
     except Exception:  # noqa: BLE001
         out["fatal"] = traceback.format_exc()[-1500:]
     os.makedirs("out", exist_ok=True)
