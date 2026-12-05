@@ -1,0 +1,39 @@
+name: rescrut-emis
+on:
+  push:
+    branches: [rescrut-emis]
+permissions:
+  contents: write
+concurrency:
+  group: rescrut-emis
+  cancel-in-progress: true
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [emis]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: pip install -q bittensor==11.3.8
+      - name: Run ${{ matrix.part }}
+        env:
+          CONC: "3"
+          WIN_DAYS: "150"
+          MAXDEPTH: "3"
+        run: python ${{ matrix.part }}.py
+      - name: Store the result on a branch
+        if: always()
+        run: |
+          mkdir -p out && tar czf /tmp/${{ matrix.part }}.tgz out
+          mkdir /tmp/store && cd /tmp/store
+          git init -q && git checkout -q -b rescrut-${{ matrix.part }}-out
+          cp /tmp/${{ matrix.part }}.tgz .
+          git add . && git -c user.name=scan -c user.email=scan@users.noreply.github.com commit -q -m "rescrut ${{ matrix.part }} $(date -u +%FT%TZ)"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" rescrut-${{ matrix.part }}-out
