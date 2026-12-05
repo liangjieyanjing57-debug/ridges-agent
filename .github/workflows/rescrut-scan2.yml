@@ -1,11 +1,11 @@
-name: rescrut-mini
+name: rescrut-scan2
 on:
   push:
-    branches: [rescrut-mini]
+    branches: [rescrut-scan2]
 permissions:
   contents: write
 concurrency:
-  group: rescrut-mini
+  group: rescrut-scan2
   cancel-in-progress: true
 jobs:
   run:
@@ -14,7 +14,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [mini]
+        part: [scan2]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
