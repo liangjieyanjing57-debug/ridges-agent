@@ -1,11 +1,11 @@
-name: rescrut-scan2
+name: rescrut-scan3
 on:
   push:
-    branches: [rescrut-scan2]
+    branches: [rescrut-scan3]
 permissions:
   contents: write
 concurrency:
-  group: rescrut-scan2
+  group: rescrut-scan3
   cancel-in-progress: true
 jobs:
   run:
@@ -14,7 +14,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [scan2]
+        part: [scan3]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
