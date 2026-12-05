@@ -1,11 +1,11 @@
-name: stake-backtest
+name: stake-backtest-lite
 on:
   push:
-    branches: [stake-backtest]
+    branches: [stake-backtest-lite]
 permissions:
   contents: write
 concurrency:
-  group: stake-backtest
+  group: stake-backtest-lite
   cancel-in-progress: true
 jobs:
   run:
@@ -22,14 +22,15 @@ jobs:
         env:
           TARGETS: "132:9633939,131:9619721,130:9602979,129:9588339,7:9568319,57:9557519,84:9546723,109:9535926,113:9525122,26:9514325,47:9499920,35:9485521,78:9471124,99:9447220,36:9420559,16:9392863,70:9364303,103:9321589,86:9289319,92:9247819,116:9210632,82:9155260,108:9111253,76:9003844,59:8938771"
           DAYS: "60"
+          SAMPLE_DAYS: "0,1,2,3,5,7,10,14,21,30,45"
         run: python stakebt.py
       - name: Store the result on a branch
         if: always()
         run: |
           mkdir -p out && tar czf /tmp/stakebt.tgz out
           mkdir /tmp/store && cd /tmp/store
-          git init -q && git checkout -q -b stake-backtest-out
+          git init -q && git checkout -q -b stake-backtest-lite-out
           cp /tmp/stakebt.tgz .
           git add stakebt.tgz
           git -c user.name=scan -c user.email=scan@users.noreply.github.com commit -q -m "stake backtest $(date -u +%FT%TZ)"
-          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" stake-backtest-out
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" stake-backtest-lite-out

@@ -75,7 +75,8 @@ async def main():
         print("targets", targets, flush=True)
         jobs = []
         for n, reg in targets:
-            blocks = [reg + 3600 + k * 7200 for k in range(DAYS) if reg + 3600 + k * 7200 < head]
+            sample = [int(x) for x in os.environ.get("SAMPLE_DAYS", "").split(",") if x] or list(range(DAYS))
+            blocks = [reg + 3600 + k * 7200 for k in sample if reg + 3600 + k * 7200 < head]
             blocks.append(head)
             out["subnets"][str(n)] = {"registered": reg, "series": []}
             for b in blocks:
