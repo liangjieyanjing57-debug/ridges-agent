@@ -1,11 +1,11 @@
-name: rescrut-econ
+name: rescrut-mini
 on:
   push:
-    branches: [rescrut-econ]
+    branches: [rescrut-mini]
 permissions:
   contents: write
 concurrency:
-  group: rescrut-econ
+  group: rescrut-mini
   cancel-in-progress: true
 jobs:
   run:
@@ -14,7 +14,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [econ]
+        part: [mini]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
