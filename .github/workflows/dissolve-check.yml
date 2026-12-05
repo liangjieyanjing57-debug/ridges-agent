@@ -1,0 +1,36 @@
+name: dissolve-check
+on:
+  push:
+    branches: [dissolve-check]
+permissions:
+  contents: write
+concurrency:
+  group: dissolve-check
+  cancel-in-progress: true
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: pip install -q bittensor==11.3.8
+      - name: Compare dissolution payout with market price
+        env:
+          LOOKBACK_DAYS: "45"
+          MAX_EVENTS: "14"
+          VALIDATE: "4"
+        run: python dissolve_check.py
+      - name: Store the result on a branch
+        if: always()
+        run: |
+          mkdir -p out && tar czf /tmp/dissolve.tgz out
+          mkdir /tmp/store && cd /tmp/store
+          git init -q && git checkout -q -b dissolve-check-out
+          cp /tmp/dissolve.tgz .
+          git add dissolve.tgz
+          git -c user.name=scan -c user.email=scan@users.noreply.github.com commit -q -m "dissolve check $(date -u +%FT%TZ)"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" dissolve-check-out
