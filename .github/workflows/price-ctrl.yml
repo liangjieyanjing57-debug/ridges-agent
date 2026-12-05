@@ -1,11 +1,11 @@
-name: premium-ts
+name: price-ctrl
 on:
   push:
-    branches: [premium-ts]
+    branches: [price-ctrl]
 permissions:
   contents: write
 concurrency:
-  group: premium-ts
+  group: price-ctrl
   cancel-in-progress: true
 jobs:
   run:
@@ -18,15 +18,15 @@ jobs:
           python-version: "3.12"
       - name: Install
         run: pip install -q bittensor==11.3.8
-      - name: Liquidation premium over time
-        run: python premium_ts.py
+      - name: Spot prices of all subnets at past blocks
+        run: python price_ctrl.py
       - name: Store the result on a branch
         if: always()
         run: |
-          mkdir -p out && tar czf /tmp/premium.tgz out
+          mkdir -p out && tar czf /tmp/pricectrl.tgz out
           mkdir /tmp/store && cd /tmp/store
-          git init -q && git checkout -q -b premium-ts-out
-          cp /tmp/premium.tgz .
-          git add premium.tgz
+          git init -q && git checkout -q -b price-ctrl-out
+          cp /tmp/pricectrl.tgz .
+          git add pricectrl.tgz
           git -c user.name=scan -c user.email=scan@users.noreply.github.com commit -q -m "dissolve check $(date -u +%FT%TZ)"
-          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" premium-ts-out
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" price-ctrl-out
