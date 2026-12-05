@@ -1,10 +1,8 @@
-"""True spot alpha price (runtime API, balancer weights) for every subnet, now and over 14 days. Output: out/emis.json"""
+"""SN19 per-UID on-chain emission and incentive after the last epoch, to compare with blockmachine.io payouts. Output: out/emis.json"""
 import asyncio, json, os, time, traceback
-import urllib.request
 import bittensor as bt
 from bittensor._generated import storage as st
 
-SW = st.Swap
 SM = st.SubtensorModule
 
 
@@ -15,42 +13,36 @@ def num(x):
                 return int(getattr(x, a))
             except Exception:
                 pass
+    if isinstance(x, (list, tuple)):
+        return [num(y) for y in x]
     try:
-        return json.loads(json.dumps(x, default=lambda o: getattr(o, "__dict__", str(o))))
+        return int(x)
     except Exception:
-        return str(x)
+        try:
+            return float(x)
+        except Exception:
+            return str(x)
 
 
 async def main():
-    out = {"started": time.strftime("%FT%TZ", time.gmtime()), "prices": {}}
-    try:
-        with urllib.request.urlopen("https://api.coingecko.com/api/v3/simple/price?ids=bittensor&vs_currencies=jpy,usd", timeout=20) as r:
-            out["tao_price"] = json.loads(r.read().decode())
-    except Exception as e:  # noqa: BLE001
-        out["tao_price"] = repr(e)[:200]
+    out = {"started": time.strftime("%FT%TZ", time.gmtime())}
     try:
         async with bt.Client("archive") as c:
             head = await c.block()
             out["head"] = head
-            for d in (0, 1, 2, 3, 7, 14):
-                b = head - d * 7200
+            for b in (head, 9644161 + 5, 9636961 + 5):
+                v = await c.at(b)
+                r = {}
+                for k, it in {"em": SM.Emission, "inc": SM.Incentive, "le": SM.LastMechansimStepBlock if hasattr(SM, "LastMechansimStepBlock") else SM.BlocksSinceLastStep}.items():
+                    try:
+                        r[k] = num(await v.query(it, [19]))
+                    except Exception as e:  # noqa: BLE001
+                        r[k] = repr(e)[:160]
                 try:
-                    v = await c.at(b)
-                    out["prices"][b] = await v.read("alpha_prices")
+                    r["price"] = await v.read("alpha_price", netuid=19)
                 except Exception as e:  # noqa: BLE001
-                    out["prices"][b] = repr(e)[:200]
-            v = await c.at(head)
-            subs = await c.read("subnets")
-            nets = sorted(s.netuid for s in subs if s.netuid != 0)
-            res = {}
-            for k, it in {"bal": SW.SwapBalancer, "trv": SW.BalancerTaoReservoir, "arv": SW.BalancerAlphaReservoir,
-                          "T": SM.SubnetTAO, "A": SM.SubnetAlphaIn}.items():
-                try:
-                    vals = await c.query_batch(it, [[n] for n in nets], block=head)
-                    res[k] = {n: num(x) for n, x in zip(nets, vals)}
-                except Exception as e:  # noqa: BLE001
-                    res[k] = {"err": repr(e)[:200]}
-            out["pool"] = res
+                    r["price"] = repr(e)[:160]
+                out[str(b)] = r
     except Exception:  # noqa: BLE001
         out["fatal"] = traceback.format_exc()[-1500:]
     os.makedirs("out", exist_ok=True)
