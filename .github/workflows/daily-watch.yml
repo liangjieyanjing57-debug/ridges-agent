@@ -1,0 +1,64 @@
+name: daily-watch
+# Reads the Bittensor chain once a day (read-only, no keys, no spending) and records:
+#   SN78 Sentinel burn / outside miners, SN11 pay, and subnets whose unpaid (burned) share drops.
+# When something changes it opens an issue in this repository, which sends a GitHub notification.
+on:
+  schedule:
+    - cron: "41 21 * * *"   # 06:41 JST every day
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["watch/**", ".github/workflows/daily-watch.yml"]
+permissions:
+  contents: write
+  issues: write
+concurrency:
+  group: daily-watch
+  cancel-in-progress: false
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: pip install -q bittensor==11.3.8
+      - name: Previous result
+        run: |
+          mkdir -p prev
+          if git ls-remote --exit-code --heads origin daily-watch-data >/dev/null 2>&1; then
+            git fetch -q --depth 1 origin daily-watch-data
+            git show FETCH_HEAD:latest.json > prev/latest.json 2>/dev/null || rm -f prev/latest.json
+            git show FETCH_HEAD:history.csv > prev/history.csv 2>/dev/null || rm -f prev/history.csv
+          fi
+      - name: Read the chain
+        id: run
+        run: python watch/watch.py
+      - name: Save the result on a branch
+        if: always()
+        run: |
+          d=$(date -u +%F)
+          mkdir /tmp/store && cd /tmp/store
+          git init -q
+          git remote add origin "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}"
+          if git ls-remote --exit-code --heads origin daily-watch-data >/dev/null 2>&1; then
+            git fetch -q origin daily-watch-data && git checkout -q -b daily-watch-data FETCH_HEAD
+          else
+            git checkout -q -b daily-watch-data
+          fi
+          mkdir -p days
+          cp "$GITHUB_WORKSPACE/out/today.json" "days/$d.json" 2>/dev/null || true
+          cp "$GITHUB_WORKSPACE/out/today.json" latest.json 2>/dev/null || true
+          cp "$GITHUB_WORKSPACE/out/history.csv" history.csv 2>/dev/null || true
+          cp "$GITHUB_WORKSPACE/out/summary.md" summary.md 2>/dev/null || true
+          git add -A
+          git -c user.name=watch -c user.email=watch@users.noreply.github.com commit -q -m "watch $d" || true
+          git push -q origin daily-watch-data
+      - name: Open an issue when something changed
+        if: steps.run.outputs.alert == '1'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh issue create --repo "${{ github.repository }}" --title "$(cat out/alert_title.txt)" --body-file out/alert_body.md
