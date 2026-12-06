@@ -14,7 +14,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [sn11reg]
+        part: [sn24hist]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
