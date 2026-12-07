@@ -34,9 +34,12 @@ jobs:
             git show FETCH_HEAD:latest.json > prev/latest.json 2>/dev/null || rm -f prev/latest.json
             git show FETCH_HEAD:history.csv > prev/history.csv 2>/dev/null || rm -f prev/history.csv
           fi
-      - name: Read the chain
+      - name: Read the chain (retries once)
         id: run
-        run: python watch/watch.py
+        run: |
+          mkdir -p out
+          python watch/watch.py > out/run.log 2>&1 || { sleep 90; python watch/watch.py > out/run.log 2>&1; } || { echo "failed $(date -u +%FT%TZ)" > out/FAILED; tail -40 out/run.log; }
+          cat out/run.log | tail -20
       - name: Save the result on a branch
         if: always()
         run: |
@@ -54,6 +57,8 @@ jobs:
           cp "$GITHUB_WORKSPACE/out/today.json" latest.json 2>/dev/null || true
           cp "$GITHUB_WORKSPACE/out/history.csv" history.csv 2>/dev/null || true
           cp "$GITHUB_WORKSPACE/out/summary.md" summary.md 2>/dev/null || true
+          mkdir -p runs
+          { date -u +%FT%TZ; if [ -f "$GITHUB_WORKSPACE/out/FAILED" ]; then echo FAILED; tail -40 "$GITHUB_WORKSPACE/out/run.log"; else echo OK; fi; } > "runs/$(date -u +%F-%H%M).txt"
           git add -A
           git -c user.name=watch -c user.email=watch@users.noreply.github.com commit -q -m "watch $d" || true
           git push -q origin daily-watch-data
