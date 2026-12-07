@@ -12,6 +12,7 @@ on:
 permissions:
   contents: write
   issues: write
+  actions: write   # only to turn the pnap-stock watch back on once its secrets exist
 concurrency:
   group: daily-watch
   cancel-in-progress: false
@@ -67,3 +68,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh issue create --repo "${{ github.repository }}" --title "$(cat out/alert_title.txt)" --body-file out/alert_body.md
+      - name: Turn the phoenixNAP stock watch back on once its secrets exist
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HAS_KEYS: ${{ secrets.PNAP_CLIENT_ID != '' && secrets.PNAP_CLIENT_SECRET != '' }}
+        run: |
+          if [ "$HAS_KEYS" = "true" ]; then
+            state=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/pnap-stock.yml" --jq .state || echo unknown)
+            if [ "$state" != "active" ]; then
+              gh workflow enable pnap-stock.yml --repo "$GITHUB_REPOSITORY" && echo "pnap-stock turned on" || echo "could not turn pnap-stock on"
+            fi
+          fi

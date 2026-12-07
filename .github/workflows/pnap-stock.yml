@@ -2,14 +2,16 @@ name: pnap-stock
 # Read-only check of phoenixNAP stock for the TDX-capable servers (SN11 test).
 # Opens an issue when a target type is in stock, closes it when the stock is gone.
 # Needs repository secrets PNAP_CLIENT_ID / PNAP_CLIENT_SECRET (bmc.read scope only).
+# Until they exist, a scheduled run turns this workflow off, so the schedule does not
+# spend Actions minutes; daily-watch turns it back on the day the secrets appear.
 on:
   schedule:
-    - cron: "7,37 * * * *"   # every 30 minutes (keeps within the free Actions minutes)
+    - cron: "7,37 * * * *"   # every 30 minutes
   workflow_dispatch:
   push:
     branches: [main]
     paths: ["watch/pnap_stock.py", ".github/workflows/pnap-stock.yml"]
-permissions: {contents: read, issues: write}
+permissions: {contents: read, issues: write, actions: write}
 concurrency: {group: pnap-stock, cancel-in-progress: true}
 jobs:
   watch:
@@ -41,3 +43,8 @@ jobs:
             gh issue close "$open" --repo "$GITHUB_REPOSITORY" --comment "在庫がなくなりました（$(TZ=Asia/Tokyo date '+%Y-%m-%d %H:%M') 日本時間）"
           fi
           cat out/pnap_summary.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Pause the schedule while the API keys are missing
+        if: steps.run.outputs.status == 'nocreds' && github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow disable pnap-stock.yml --repo "$GITHUB_REPOSITORY"

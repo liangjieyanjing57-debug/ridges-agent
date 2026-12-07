@@ -1,0 +1,137 @@
+name: hone-test
+# A paid, capped test of the Hone (Bittensor SN5) demo miner on the subnet's two
+# retired sample tasks: its own model loop through OpenRouter, then the validator's
+# grading in the pinned Docker sandbox. Records pass/fail, time, tokens and cost.
+#
+# It runs only when hone/RUN changes on main (or by hand). With no hone/RUN, or an
+# empty one, nothing runs and nothing is spent. hone/plan.py explains the file;
+# every task stops itself before it could pass its cap.
+on:
+  push:
+    branches: [main]
+    paths: ["hone/RUN"]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: hone-test
+  cancel-in-progress: false
+env:
+  HONE_REPO: https://github.com/hone-subnet-org/hone-subnet.git
+  HONE_COMMIT: 5cb091f0acd94ffc1655ad7a7b4eebc4894c69b7
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      total_cap: ${{ steps.plan.outputs.total_cap }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: hone
+          persist-credentials: false
+      - name: Read hone/RUN and the list prices
+        id: plan
+        run: python3 hone/plan.py hone/RUN
+
+  solve:
+    needs: plan
+    if: needs.plan.outputs.matrix != '' && needs.plan.outputs.matrix != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: hone
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Free disk for the sandbox image
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
+          df -h / | tail -1
+      - name: Get Hone at the pinned commit
+        run: |
+          git init -q hone-src
+          git -C hone-src fetch -q --depth 1 "$HONE_REPO" "$HONE_COMMIT"
+          git -C hone-src checkout -q FETCH_HEAD
+          python -m pip install -q -e "./hone-src[miner]"
+      - name: Pull the pinned sandbox image
+        run: |
+          image=$(cd hone-src && python -c 'from rlvr.policy import RELEASE_POLICY; print(RELEASE_POLICY.v3_image)')
+          docker pull -q "$image"
+      - name: Solve (paid, capped per task)
+        env:
+          HONE_DIR: hone-src
+          OUT: out/${{ matrix.key }}
+          FIXTURE: ${{ matrix.fixture }}
+          BEDROCK_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          BEDROCK_BASE_URL: https://openrouter.ai/api/v1
+          BEDROCK_MODEL: ${{ matrix.model }}
+          BEDROCK_REASONING_EFFORT: ${{ matrix.effort }}
+          BEDROCK_REQUEST_TIMEOUT_S: ${{ matrix.timeout }}
+          LEASE_S: "600"
+          MAX_USD: ${{ matrix.cap }}
+          PRICE_IN_PER_M: ${{ matrix.price_in }}
+          PRICE_OUT_PER_M: ${{ matrix.price_out }}
+          STRIP_LOGPROBS: "1"
+        run: python hone/offline_solve.py solve
+      - name: Grade in the sandbox (no key in this step)
+        env:
+          HONE_DIR: hone-src
+          OUT: out/${{ matrix.key }}
+          FIXTURE: ${{ matrix.fixture }}
+        run: python hone/offline_solve.py grade
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ${{ matrix.key }}
+          path: out/${{ matrix.key }}
+          if-no-files-found: ignore
+          retention-days: 14
+
+  report:
+    needs: [plan, solve]
+    if: always() && needs.plan.outputs.matrix != '' && needs.plan.outputs.matrix != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: hone
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          path: results
+      - name: Summarize
+        run: |
+          mkdir -p results
+          python3 hone/report.py results
+      - name: Save on the hone-test-data branch
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          stamp="$(date -u +%Y-%m-%d-%H%M)-${GITHUB_RUN_ID}"
+          mkdir /tmp/store && cd /tmp/store
+          git init -q
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote add origin "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}"
+          if git ls-remote --exit-code --heads origin hone-test-data >/dev/null 2>&1; then
+            git fetch -q origin hone-test-data && git checkout -q -b hone-test-data FETCH_HEAD
+          else
+            git checkout -q -b hone-test-data
+          fi
+          mkdir -p "runs/$stamp"
+          cp -r "$GITHUB_WORKSPACE/results/." "runs/$stamp/"
+          cp "$GITHUB_WORKSPACE/hone/RUN" "runs/$stamp/RUN" 2>/dev/null || true
+          cp "runs/$stamp/summary.md" latest.md
+          git add -A
+          git commit -q -m "hone-test $stamp"
+          git push -q origin hone-test-data
