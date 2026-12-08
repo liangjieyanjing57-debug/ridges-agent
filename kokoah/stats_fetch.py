@@ -26,6 +26,7 @@ for p in ["/subnet", "/subnet/leaderboard", "/subnet/stats", "/subnet/history", 
           "/subnet/config", "/subnet/rules", "/miners", "/v1/subnet", "/v1/subnet/leaderboard", "/v1/public-config"]:
     get(base + p, "kokoah" + p.replace("/", "_") + ".json")
 get("https://api.coingecko.com/api/v3/simple/price?ids=bittensor,hyperliquid&vs_currencies=usd,jpy", "coingecko.json")
+get("https://provider.trajrl.com/onboard/trajrl_provider.py", "trajrl_provider.py.txt")  # SN11 onboarding script, read only
 get("https://api.hyperliquid.xyz/info", "hl_meta_ctxs.json", {"type": "metaAndAssetCtxs"})
 
 
