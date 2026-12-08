@@ -1,0 +1,17 @@
+[
+ {
+  "http": 404,
+  "seconds": 0.2,
+  "prompt_tokens": 0,
+  "completion_tokens": 0,
+  "reasoning_tokens": 0,
+  "cost_usd": 0.0,
+  "cost_source": "estimated",
+  "provider": null,
+  "model": null,
+  "finish_reason": null,
+  "tool_calls": 0,
+  "logprob_alternatives": null,
+  "error": "{\"message\": \"No eligible endpoint remains for this request outside provisional providers, which your account settings exclude. To change this, visit: https://openrouter.ai/settings/privacy\", \"code\": 404, \"metadata\": {\"routing_funnel\": [{\"step\": \"Initial Endpoints\", \"endpoint_count\": 1}], \"failed_rou"
+ }
+]
