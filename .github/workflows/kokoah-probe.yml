@@ -1,0 +1,23 @@
+# 3-minute connectivity check for the paper test (public data only). Triggered by editing kokoah/PROBE.
+name: kokoah-probe
+on:
+  push:
+    branches: [main]
+    paths: [kokoah/PROBE]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: kokoah
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q websocket-client==1.8.0
+      - run: python -m kokoah.paper --coins BTC,ETH --hours 0.05 --out probe.json && python -c "import json; d=json.load(open('probe.json')); print(json.dumps(d['results'], indent=1)); print('side votes', d['side_votes'], 'reconnects', d['reconnects'])"
