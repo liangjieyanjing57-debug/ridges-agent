@@ -45,6 +45,7 @@ class Book:
     ts: float
     bids: list = field(default_factory=list)  # [(px, sz)] best first
     asks: list = field(default_factory=list)
+    xt: float = 0.0                            # exchange (block) time in seconds, when known
 
     @property
     def mid(self) -> float:

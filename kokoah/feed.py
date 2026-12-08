@@ -26,7 +26,7 @@ def parse_book(data: dict) -> Optional[Book]:
     if not bids or not asks:
         return None
     ts = float(data.get("time", time.time() * 1000)) / 1000
-    return Book(bids[0][0], asks[0][0], bids[0][1], asks[0][1], ts, bids, asks)
+    return Book(bids[0][0], asks[0][0], bids[0][1], asks[0][1], ts, bids, asks, xt=ts)
 
 
 class Feed(threading.Thread):
@@ -82,7 +82,8 @@ class Feed(threading.Thread):
         elif ch == "trades" and self.on_trade:
             for t in msg.get("data") or []:
                 try:
-                    self.on_trade(t["coin"], float(t["px"]), float(t["sz"]), t["side"], time.time())
+                    xt = float(t["time"]) / 1000 if t.get("time") is not None else None
+                    self.on_trade(t["coin"], float(t["px"]), float(t["sz"]), t["side"], time.time(), xt)
                 except Exception:
                     log.exception("trade handler failed")
 

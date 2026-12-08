@@ -87,6 +87,34 @@ class FilterTests(unittest.TestCase):
 
 
 class PaperTests(unittest.TestCase):
+    def test_prop_queue_moves_up_when_size_ahead_cancels(self):
+        cfg = Config(order_usd=50, max_pos_usd=300, pause_move_bps=1e9, requote_min_s=0, improve_when_wide=False)
+        e = PaperCoin("X", cfg, 100.0, 2, latency_s=0.0, queue_model="prop")
+        b = Book(100.0, 100.1, 10.0, 10.0, 0.0, [(100.0, 10.0), (99.9, 5.0)], [(100.1, 10.0), (100.2, 5.0)])
+        e.on_book(b, 1.0)
+        e.on_book(b, 1.1)
+        bid = e.cur[True]
+        self.assertEqual(bid["queue"], 10.0)
+        e.on_trade(100.0, 2.0, False, 1.2)            # 2 trades ahead of us: queue 8
+        self.assertAlmostEqual(bid["queue"], 8.0)
+        b2 = Book(100.0, 100.1, 4.0, 10.0, 0.0, [(100.0, 4.0), (99.9, 5.0)], [(100.1, 10.0), (100.2, 5.0)])
+        e.on_book(b2, 1.3)                             # level 10 -> 4 with 2 traded: 4 cancelled out of 8 -> half of ours
+        self.assertAlmostEqual(bid["queue"], 4.0)
+        b3 = Book(100.0, 100.1, 10.0, 10.0, 0.0, [(100.0, 10.0), (99.9, 5.0)], [(100.1, 10.0), (100.2, 5.0)])
+        e.on_book(b3, 1.4)                             # 6 more join behind us
+        self.assertAlmostEqual(bid["queue"], 4.0)
+        self.assertAlmostEqual(bid["behind"], 6.0)
+        b4 = Book(100.0, 100.1, 5.0, 10.0, 0.0, [(100.0, 5.0), (99.9, 5.0)], [(100.1, 10.0), (100.2, 5.0)])
+        e.on_book(b4, 1.5)                             # 5 cancel: 40% of them were ahead of us
+        self.assertAlmostEqual(bid["queue"], 2.0)
+        self.assertAlmostEqual(bid["behind"], 3.0)
+        back = PaperCoin("X", cfg, 100.0, 2, latency_s=0.0, queue_model="back")
+        back.on_book(b, 1.0)
+        back.on_book(b, 1.1)
+        back.on_trade(100.0, 2.0, False, 1.2)
+        back.on_book(b2, 1.3)
+        self.assertAlmostEqual(back.cur[True]["queue"], 8.0)
+
     def test_cancel_takes_latency_and_order_stays_fillable(self):
         cfg = Config(order_usd=50, max_pos_usd=300, pause_move_bps=1e9, requote_min_s=0, improve_when_wide=False,
                      imb_levels=1, imb_threshold=0.5)

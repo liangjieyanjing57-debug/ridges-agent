@@ -1,4 +1,4 @@
 BTC,ETH,SOL,HYPE
-5
-base,cap120,pause2,imb1_50,imb1_30,imb3_30,flow,combo
-f1
+2
+base,imb1_50,flow,combo,base@prop,cap120@prop,imb1_50@prop,imb1_30@prop,imb3_30@prop,flow@prop,combo@prop,big@prop,bigimb@prop
+f2

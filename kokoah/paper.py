@@ -8,6 +8,7 @@ Fees: Hyperliquid maker 0.015% + Kokoah 0.045% on every fill.
 from __future__ import annotations
 
 import argparse
+import heapq
 import json
 import logging
 import os
@@ -21,6 +22,7 @@ from .feed import MAINNET_WS, Feed
 from .strategy import Book, Config, PauseGuard, ToxicGuard, desired_quotes, fee_per_fill
 
 EPS = 1e-9
+REORDER_S = 0.5  # how long to hold events so that a block's trades and book can be replayed in order
 log = logging.getLogger("paper")
 
 
@@ -33,11 +35,16 @@ def fetch_sz_decimals(url: str = "https://api.hyperliquid.xyz/info") -> Dict[str
 
 class PaperCoin:
     """One simulated bot on one coin. Orders and cancels both take `latency_s` to reach the exchange: an order is not
-    fillable before then, and an order we cancel stays fillable until then."""
+    fillable before then, and an order we cancel stays fillable until then. Our order joins the back of its price level."""
 
     def __init__(self, coin: str, cfg: Config, capital: float, sz_decimals: int, latency_s: float = 0.25, name: str = "",
-                 max_actions_per_min: float = 60.0):
+                 max_actions_per_min: float = 60.0, queue_model: str = "back"):
+        if queue_model not in ("back", "prop"):
+            raise ValueError("queue_model must be 'back' or 'prop'")
         self.coin, self.cfg, self.szd, self.latency = coin, cfg, sz_decimals, latency_s
+        # back: only trades at our price move us up the queue (pessimistic: every cancel is assumed to be behind us).
+        # prop: cancels at our level come out of the size ahead of and behind us in proportion (new size joins behind).
+        self.queue_model = queue_model
         self.name = name or coin
         self.capital = capital
         self.cash = capital
@@ -111,6 +118,33 @@ class PaperCoin:
                     continue
                 o["active"] = True
 
+    def _advance_queues(self, book: Book):
+        """prop model. Others' size at our level = ahead (queue) + behind. Growth joins behind us; shrinkage that trades
+        did not explain (cancels) comes out of ahead and behind in proportion to their sizes."""
+        for side in (True, False):
+            levels = book.bids if side else book.asks
+            if not levels:
+                continue
+            far = levels[-1][0]
+            for o in self.live[side]:
+                visible = (o["px"] >= far - EPS) if side else (o["px"] <= far + EPS)
+                if not visible:
+                    continue
+                s_new = 0.0
+                for px, sz in levels:
+                    if abs(px - o["px"]) < EPS:
+                        s_new = sz
+                        break
+                behind = o.setdefault("behind", 0.0)
+                expected = o["queue"] + behind
+                if s_new > expected:
+                    o["behind"] = behind + (s_new - expected)
+                elif s_new < expected - EPS:
+                    drop = expected - s_new
+                    ahead_share = o["queue"] / expected
+                    o["queue"] = max(0.0, o["queue"] - drop * ahead_share)
+                    o["behind"] = max(0.0, behind - drop * (1 - ahead_share))
+
     # ---- market events -------------------------------------------------
     def on_book(self, book: Book, now: float):
         if self.started is None:
@@ -129,6 +163,8 @@ class PaperCoin:
         paused = self.guard.update(book.mid, now)
         self._expire(now)
         self._activate(now)
+        if self.queue_model == "prop":
+            self._advance_queues(book)
         self._markouts(book.mid, now)
         bb, ba = self.tox.sides(book, now) if self.tox.active else (False, False)
         self._prev_state = (paused, bb, ba)
@@ -178,8 +214,11 @@ class PaperCoin:
             elif at:
                 o["queue"] -= sz
                 if o["queue"] < 0:
-                    q = min(o["rem"], -o["queue"])
+                    over = -o["queue"]
+                    q = min(o["rem"], over)
                     o["queue"] = 0.0
+                    if "behind" in o and over > q:
+                        o["behind"] = max(0.0, o["behind"] - (over - q))
                     self._fill(side, o, q, now)
 
     def _fill(self, is_buy: bool, o: dict, sz: float, now: float):
@@ -220,7 +259,8 @@ class PaperCoin:
         hours = secs / 3600
         cost = self.capital - equity
         out = {
-            "name": self.name, "coin": self.coin, "hours": round(hours, 3), "fills": self.n_fills,
+            "name": self.name, "coin": self.coin, "queue_model": self.queue_model, "hours": round(hours, 3),
+            "fills": self.n_fills,
             "volume_usd": round(self.volume, 2), "volume_per_hour": round(self.volume / hours, 2),
             "fees_usd": round(self.fees, 4), "equity_change_usd": round(equity - self.capital, 4),
             "cost_pct_of_volume": round(cost / self.volume * 100, 5) if self.volume else None,
@@ -268,17 +308,22 @@ VARIANTS = {
     "flow": {"flow_window_s": 1.0, "flow_ratio": 0.5, "flow_hold_s": 1.0},
     "combo": {"imb_levels": 1, "imb_threshold": 0.5, "flow_window_s": 1.0, "flow_ratio": 0.5, "flow_hold_s": 1.0,
               "max_pos_usd": 120.0},
+    "big": {"order_usd": 150.0, "max_pos_usd": 600.0},
+    "bigimb": {"order_usd": 150.0, "max_pos_usd": 600.0, "imb_levels": 1, "imb_threshold": 0.5},
 }
 
 
-def build_variants(names: List[str], order_usd: float, max_pos_usd: float) -> Dict[str, Config]:
+def build_variants(names: List[str], order_usd: float, max_pos_usd: float) -> Dict[str, tuple]:
+    """'imb1_50@prop' -> (Config with imb1_50 overrides, 'prop'). Without '@', the queue model is 'back'."""
     out = {}
-    for n in names:
-        if n not in VARIANTS:
-            raise SystemExit(f"unknown variant {n}; known: {', '.join(VARIANTS)}")
+    for full in names:
+        n, _, qm = full.partition("@")
+        qm = qm or "back"
+        if n not in VARIANTS or qm not in ("back", "prop"):
+            raise SystemExit(f"unknown variant {full}; known: {', '.join(VARIANTS)} (optionally @back or @prop)")
         kw = {"order_usd": order_usd, "max_pos_usd": max_pos_usd}
         kw.update(VARIANTS[n])
-        out[n] = Config(**kw)
+        out[full] = (Config(**kw), qm)
     return out
 
 
@@ -301,26 +346,60 @@ def main():
     coins = [c for c in args.coins.split(",") if c in szd]
     variants = build_variants([v for v in args.variants.split(",") if v], args.order_usd, args.max_pos_usd)
     engines: Dict[str, List[PaperCoin]] = {
-        c: [PaperCoin(c, cfg, args.capital, szd[c], args.latency, f"{c}:{v}", args.max_actions_per_min)
-            for v, cfg in variants.items()] for c in coins
+        c: [PaperCoin(c, cfg, args.capital, szd[c], args.latency, f"{c}:{v}", args.max_actions_per_min, qm)
+            for v, (cfg, qm) in variants.items()] for c in coins
     }
     conv = {c: SideConvention() for c in coins}
     lock = threading.Lock()
+    # Books and trades come on separate subscriptions and can arrive out of order. Buffer them briefly and replay in
+    # exchange-time order (a block's trades before that block's book), with the engines' clock = exchange time.
+    heap: list = []
+    hlock = threading.Lock()
+    seq = [0]
+    newest = [0.0]      # latest exchange time seen
+    watermark = [0.0]   # everything up to here has been replayed
+    stats = {"late_events": 0}
+
+    def push(xt, kind, payload):
+        with hlock:
+            xt = xt or newest[0] or time.time()
+            newest[0] = max(newest[0], xt)
+            if xt < watermark[0]:
+                stats["late_events"] += 1
+                xt = watermark[0]
+            seq[0] += 1
+            heapq.heappush(heap, (xt, kind, seq[0], payload))
 
     def on_book(coin, book):
-        now = time.time()
-        with lock:
-            for e in engines.get(coin, []):
-                e.on_book(book, now)
+        push(book.xt, 1, ("book", coin, book))
 
-    def on_trade(coin, px, sz, side, now):
+    def on_trade(coin, px, sz, side, now, xt=None):
+        push(xt, 0, ("trade", coin, px, sz, side))
+
+    def dispatch(final=False):
+        with hlock:
+            cut = float("inf") if final else newest[0] - REORDER_S
+            ready = []
+            while heap and heap[0][0] <= cut:
+                ready.append(heapq.heappop(heap))
+            if ready:
+                watermark[0] = max(watermark[0], ready[-1][0])
+        if not ready:
+            return
         with lock:
-            es = engines.get(coin, [])
-            if not es:
-                return
-            tb = conv[coin].taker_buy(side, px, es[0].book)
-            for e in es:
-                e.on_trade(px, sz, tb, now)
+            for xt, kind, _, payload in ready:
+                if payload[0] == "book":
+                    _, coin, book = payload
+                    for e in engines.get(coin, []):
+                        e.on_book(book, xt)
+                else:
+                    _, coin, px, sz, side = payload
+                    es = engines.get(coin, [])
+                    if not es:
+                        continue
+                    tb = conv[coin].taker_buy(side, px, es[0].book)
+                    for e in es:
+                        e.on_trade(px, sz, tb, xt)
 
     feed = Feed(coins, on_book=on_book, on_trade=on_trade, url=MAINNET_WS)
     feed.start()
@@ -331,8 +410,9 @@ def main():
     def snapshot(final=False):
         with lock:
             res = {"final": final, "ts": time.time(), "elapsed_h": round((time.time() - t0) / 3600, 3), "args": vars(args),
-                   "variants": {k: asdict(v) for k, v in variants.items()},
+                   "variants": {k: dict(asdict(v[0]), queue_model=v[1]) for k, v in variants.items()},
                    "reconnects": feed.reconnects, "side_votes": {c: conv[c].votes for c in coins},
+                   "late_events": stats["late_events"],
                    "results": [e.result() for es in engines.values() for e in es]}
         tmp = args.out + ".tmp"
         with open(tmp, "w") as f:
@@ -340,8 +420,13 @@ def main():
         os.replace(tmp, args.out)  # readers never see a half-written file
         return res
 
+    last_log = time.time()
     while time.time() < t_end:
-        time.sleep(30)
+        time.sleep(0.05)
+        dispatch()
+        if time.time() - last_log < 30:
+            continue
+        last_log = time.time()
         with lock:
             line = " | ".join(
                 f"{e.name} vol ${e.volume:,.0f} fills {e.n_fills} eq {e.cash + e.pos * (e.book.mid if e.book else 0) - e.capital:+.2f}"
@@ -351,6 +436,7 @@ def main():
             snapshot()
             next_save = time.time() + args.save_every
     feed.stop()
+    dispatch(final=True)
     res = snapshot(final=True)
     for r in res["results"]:
         log.info(json.dumps(r))
