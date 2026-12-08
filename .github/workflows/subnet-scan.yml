@@ -23,6 +23,9 @@ jobs:
       - name: Read REAX commitments
         if: always()
         run: python reax.py || true
+      - name: Try CliqueAI public logs
+        if: always()
+        run: pip install -q wandb && WANDB_SILENT=true python cliq.py || true
       - name: Store the result on a branch
         if: always()
         run: |
