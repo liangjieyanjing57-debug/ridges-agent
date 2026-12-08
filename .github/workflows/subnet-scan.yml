@@ -18,6 +18,8 @@ jobs:
           python-version: "3.12"
       - name: Install
         run: pip install -q bittensor==11.3.8
+      - name: Read how SN83 operators serve their UIDs (counts only)
+        run: python axons83.py || true
       - name: Scan the chain
         run: python scan.py
       - name: Read REAX commitments
