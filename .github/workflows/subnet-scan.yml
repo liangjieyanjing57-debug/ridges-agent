@@ -23,16 +23,6 @@ jobs:
       - name: Read REAX commitments
         if: always()
         run: python reax.py || true
-      - name: Read CliqueAI public logs and compare with our solver
-        if: always()
-        env:
-          WANDB_API_KEY: ${{ secrets.WANDB_API_KEY }}
-          WANDB_SILENT: "true"
-        run: |
-          gcc -O2 -o dlsmc dlsmc.c
-          pip install -q wandb
-          bash site_data.sh || true
-          python cliq.py || true
       - name: Store the result on a branch
         if: always()
         run: |
