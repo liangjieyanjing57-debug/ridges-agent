@@ -17,7 +17,7 @@ for i in 1 2 3 4 5 6; do
   else
     git checkout -q --orphan kokoah-paper-data
   fi
-  mkdir -p runs
+  mkdir -p runs "$(dirname "$dest")"
   cp ../payload.json "$dest"
   if [ -n "$runcopy" ]; then cp ../payload.json "runs/$runcopy"; fi
   git add -A
