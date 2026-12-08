@@ -1,25 +1,39 @@
 """Read SN92 (REAX) miner commitments and pay from the chain. Read-only."""
-import json, os, traceback
+import asyncio, json, os, traceback
 import bittensor as bt
 
-out = {"ok": False}
-try:
-    st = bt.Subtensor(network="finney")
-    out["block"] = st.get_current_block()
+
+def plain(o):
+    if isinstance(o, dict):
+        return {str(k): plain(v) for k, v in o.items()}
+    if isinstance(o, (list, tuple)):
+        return [plain(v) for v in o]
+    if hasattr(o, "__dict__") and not isinstance(o, (str, bytes)):
+        return {k: plain(v) for k, v in vars(o).items() if not k.startswith("_")}
+    if isinstance(o, (int, float, str, bool)) or o is None:
+        return o
+    return str(o)
+
+
+async def main():
+    out = {"ok": False}
     try:
-        out["commitments"] = {k: str(v) for k, v in (st.get_all_commitments(netuid=92) or {}).items()}
-    except Exception as e:
-        out["commit_err"] = repr(e)
-    mg = st.metagraph(netuid=92, lite=True)
-    out["hotkeys"] = list(mg.hotkeys)
-    out["coldkeys"] = list(mg.coldkeys)
-    out["emission"] = [float(x) for x in mg.emission]
-    out["incentive"] = [float(x) for x in mg.incentive]
-    out["dividends"] = [float(x) for x in mg.dividends]
-    out["axons"] = [f"{a.ip}:{a.port}" for a in mg.axons]
-    out["ok"] = True
-except Exception:
-    out["err"] = traceback.format_exc()
-os.makedirs("out", exist_ok=True)
-json.dump(out, open("out/reax.json", "w"))
-print("ok", out.get("ok"), "commitments", len(out.get("commitments") or {}), out.get("commit_err", "")[:200])
+        async with bt.Client("finney") as c:
+            out["block"] = await c.block()
+            try:
+                out["commitments"] = plain(await c.read("commitments", netuid=92))
+            except Exception as e:
+                out["commit_err"] = repr(e)[:500]
+            mg = await c.read("metagraph", netuid=92)
+            keep = ("hotkeys", "coldkeys", "emission", "incentives", "dividends", "block_at_registration", "tempo", "owner_hotkey")
+            out["mg"] = {k: plain(v) for k, v in (mg or {}).items() if k in keep}
+            out["ok"] = True
+    except Exception:
+        out["err"] = traceback.format_exc()[-1500:]
+    os.makedirs("out", exist_ok=True)
+    json.dump(out, open("out/reax.json", "w"))
+    com = out.get("commitments")
+    print("ok", out.get("ok"), "commitments type", type(com).__name__, "len", len(com) if hasattr(com, "__len__") else "-", out.get("commit_err", ""))
+
+
+asyncio.run(main())
