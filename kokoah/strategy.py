@@ -5,6 +5,7 @@ Pure functions only: no network, no keys. Both the paper simulator and the live 
 from __future__ import annotations
 
 import math
+from collections import deque
 from dataclasses import dataclass, field
 from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
 from typing import List, Optional
@@ -27,6 +28,12 @@ class Config:
     pause_s: float = 5.0             # and keep it pulled this long
     improve_when_wide: bool = True   # if the spread is wider than one tick, quote one tick inside it
     requote_min_s: float = 1.0       # do not replace an order on the same side more often than this
+    # Filters that pull a quote just before it is likely to be run over. All off by default.
+    imb_levels: int = 0              # book-imbalance filter over this many price levels per side (0 = off)
+    imb_threshold: float = 0.5       # pull the ask when (bid depth - ask depth) / both > this; pull the bid when < -this
+    flow_window_s: float = 0.0       # aggressive-trade filter: look back this many seconds (0 = off)
+    flow_ratio: float = 0.5          # pull a side when net aggressive size against it >= this x its best-level size
+    flow_hold_s: float = 1.0         # and keep that side pulled this long
 
 
 @dataclass
@@ -96,12 +103,83 @@ class PauseGuard:
         return now < self.paused_until
 
 
-def desired_quotes(book: Book, pos_sz: float, cfg: Config, sz_decimals: int, paused: bool) -> List[Quote]:
+def book_imbalance(book: Book, levels: int) -> float:
+    """(bid depth - ask depth) / (bid depth + ask depth) over the best `levels` levels; +1 means only bids."""
+    bids = book.bids[:levels] if book.bids else [(book.bid, book.bid_sz)]
+    asks = book.asks[:levels] if book.asks else [(book.ask, book.ask_sz)]
+    qb = sum(s for _, s in bids)
+    qa = sum(s for _, s in asks)
+    tot = qb + qa
+    return (qb - qa) / tot if tot > 0 else 0.0
+
+
+class FlowTracker:
+    """Net aggressive size over the last few seconds: positive when buyers are lifting the ask."""
+
+    def __init__(self, window_s: float):
+        self.window_s = window_s
+        self.q: deque = deque()
+
+    def add(self, sz: float, taker_buy: bool, now: float):
+        self.q.append((now, sz if taker_buy else -sz))
+        self._trim(now)
+
+    def _trim(self, now: float):
+        cutoff = now - self.window_s
+        while self.q and self.q[0][0] < cutoff:
+            self.q.popleft()
+
+    def net(self, now: float) -> float:
+        self._trim(now)
+        return sum(v for _, v in self.q)
+
+
+class ToxicGuard:
+    """Says which side to pull right now: the side that the book or the latest aggressive trades are about to run over."""
+
+    def __init__(self, cfg: Config):
+        self.cfg = cfg
+        self.flow = FlowTracker(cfg.flow_window_s) if cfg.flow_window_s > 0 else None
+        self.bid_until = 0.0
+        self.ask_until = 0.0
+
+    @property
+    def active(self) -> bool:
+        return self.cfg.imb_levels > 0 or self.flow is not None
+
+    def on_trade(self, sz: float, taker_buy: bool, now: float):
+        if self.flow is not None:
+            self.flow.add(sz, taker_buy, now)
+
+    def sides(self, book: Book, now: float) -> tuple:
+        """Returns (block_bid, block_ask)."""
+        cfg = self.cfg
+        block_bid = block_ask = False
+        if cfg.imb_levels > 0:
+            imb = book_imbalance(book, cfg.imb_levels)
+            if imb > cfg.imb_threshold:
+                block_ask = True      # bids stacked, asks thin: price likely to tick up through our ask
+            elif imb < -cfg.imb_threshold:
+                block_bid = True
+        if self.flow is not None:
+            net = self.flow.net(now)
+            if net > 0 and net >= cfg.flow_ratio * book.ask_sz:
+                self.ask_until = now + cfg.flow_hold_s
+            elif net < 0 and -net >= cfg.flow_ratio * book.bid_sz:
+                self.bid_until = now + cfg.flow_hold_s
+            block_bid = block_bid or now < self.bid_until
+            block_ask = block_ask or now < self.ask_until
+        return block_bid, block_ask
+
+
+def desired_quotes(book: Book, pos_sz: float, cfg: Config, sz_decimals: int, paused: bool,
+                   block_bid: bool = False, block_ask: bool = False) -> List[Quote]:
     """What should be resting right now: at most one bid and one ask, both post-only.
 
     - Never let the position exceed max_pos_usd in either direction.
     - The side that adds to the position steps back by skew ticks per order of inventory.
     - While paused (market jumped), only the side that reduces the position stays.
+    - A side the toxicity filter blocked is not quoted at all.
     """
     if book.bid <= 0 or book.ask <= 0 or book.bid >= book.ask:
         return []
@@ -112,6 +190,8 @@ def desired_quotes(book: Book, pos_sz: float, cfg: Config, sz_decimals: int, pau
     out: List[Quote] = []
 
     for is_buy in (True, False):
+        if (is_buy and block_bid) or ((not is_buy) and block_ask):
+            continue
         adding = (is_buy and pos_usd >= 0) or ((not is_buy) and pos_usd <= 0)
         if paused and adding:
             continue

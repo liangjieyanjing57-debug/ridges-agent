@@ -18,7 +18,7 @@ from dataclasses import asdict
 from typing import Dict, List, Optional
 
 from .feed import MAINNET_WS, Feed
-from .strategy import Book, Config, PauseGuard, desired_quotes, fee_per_fill
+from .strategy import Book, Config, PauseGuard, ToxicGuard, desired_quotes, fee_per_fill
 
 EPS = 1e-9
 log = logging.getLogger("paper")
@@ -32,6 +32,9 @@ def fetch_sz_decimals(url: str = "https://api.hyperliquid.xyz/info") -> Dict[str
 
 
 class PaperCoin:
+    """One simulated bot on one coin. Orders and cancels both take `latency_s` to reach the exchange: an order is not
+    fillable before then, and an order we cancel stays fillable until then."""
+
     def __init__(self, coin: str, cfg: Config, capital: float, sz_decimals: int, latency_s: float = 0.25, name: str = "",
                  max_actions_per_min: float = 60.0):
         self.coin, self.cfg, self.szd, self.latency = coin, cfg, sz_decimals, latency_s
@@ -45,12 +48,16 @@ class PaperCoin:
         self.actions = 0
         self.rejects = 0
         self.max_abs_pos_usd = 0.0
-        self.orders: Dict[bool, Optional[dict]] = {True: None, False: None}
+        self.cur: Dict[bool, Optional[dict]] = {True: None, False: None}   # the order we want resting on each side
+        self.live: Dict[bool, List[dict]] = {True: [], False: []}         # what the exchange still holds (incl. cancels in flight)
         self.last_requote = {True: 0.0, False: 0.0}
         self.guard = PauseGuard(cfg)
+        self.tox = ToxicGuard(cfg)
         self.book: Optional[Book] = None
         self.started = None
         self.paused_s = 0.0
+        self.blocked_s = {True: 0.0, False: 0.0}
+        self._prev_state = (False, False, False)  # paused, block_bid, block_ask during the interval that just ended
         self._last_t = None
         self.pending_marks: List[dict] = []
         self.marks = {10: [], 60: []}
@@ -58,6 +65,10 @@ class PaperCoin:
         self.bucket = max_actions_per_min / 2
         self.bucket_t = None
         self.skipped_requotes = 0
+
+    @property
+    def orders(self) -> Dict[bool, Optional[dict]]:
+        return self.cur
 
     def _tokens(self, n: int, now: float) -> bool:
         rate, cap = self.apm / 60.0, max(4.0, self.apm / 2)
@@ -70,23 +81,63 @@ class PaperCoin:
         self.skipped_requotes += 1
         return False
 
+    # ---- order lifecycle -------------------------------------------------
+    def _cancel(self, side: bool, now: float):
+        o = self.cur[side]
+        if o is not None:
+            o["cancel_at"] = now + self.latency
+            self.cur[side] = None
+
+    def _drop(self, side: bool, o: dict):
+        self.live[side] = [x for x in self.live[side] if x is not o]
+        if self.cur[side] is o:
+            self.cur[side] = None
+
+    def _expire(self, now: float):
+        for side in (True, False):
+            for o in list(self.live[side]):
+                if o["cancel_at"] is not None and now >= o["cancel_at"]:
+                    self._drop(side, o)
+
+    def _activate(self, now: float):
+        b = self.book
+        for side in (True, False):
+            for o in list(self.live[side]):
+                if o["active"] or now < o["active_at"]:
+                    continue
+                if (side and o["px"] >= b.ask - EPS) or ((not side) and o["px"] <= b.bid + EPS):
+                    self._drop(side, o)  # post-only order would have crossed: the exchange rejects it
+                    self.rejects += 1
+                    continue
+                o["active"] = True
+
     # ---- market events -------------------------------------------------
     def on_book(self, book: Book, now: float):
         if self.started is None:
             self.started = now
+        if self._last_t is not None:
+            dt = now - self._last_t
+            p, bb, ba = self._prev_state
+            if p:
+                self.paused_s += dt
+            if bb:
+                self.blocked_s[True] += dt
+            if ba:
+                self.blocked_s[False] += dt
+        self._last_t = now
         self.book = book
         paused = self.guard.update(book.mid, now)
-        if self._last_t is not None and paused:
-            self.paused_s += now - self._last_t
-        self._last_t = now
+        self._expire(now)
         self._activate(now)
         self._markouts(book.mid, now)
-        want = {q.is_buy: q for q in desired_quotes(book, self.pos, self.cfg, self.szd, paused)}
+        bb, ba = self.tox.sides(book, now) if self.tox.active else (False, False)
+        self._prev_state = (paused, bb, ba)
+        want = {q.is_buy: q for q in desired_quotes(book, self.pos, self.cfg, self.szd, paused, bb, ba)}
         for side in (True, False):
-            cur, w = self.orders[side], want.get(side)
+            cur, w = self.cur[side], want.get(side)
             if w is None:
                 if cur is not None and self._tokens(1, now):
-                    self.orders[side] = None
+                    self._cancel(side, now)
                     self.actions += 1
                 continue
             if cur is not None and abs(cur["px"] - w.px) < EPS and abs(cur["rem"] - w.sz) <= 0.25 * w.sz:
@@ -95,48 +146,44 @@ class PaperCoin:
                 continue
             if not self._tokens(2 if cur is not None else 1, now):
                 continue
+            if cur is not None:
+                self._cancel(side, now)
             levels = book.bids if side else book.asks
             queue = 0.0
             for px, sz in levels:
                 if abs(px - w.px) < EPS:
                     queue = sz
                     break
-            self.orders[side] = {"px": w.px, "sz": w.sz, "rem": w.sz, "queue": queue, "active_at": now + self.latency, "active": False}
+            o = {"px": w.px, "sz": w.sz, "rem": w.sz, "queue": queue, "active_at": now + self.latency, "active": False,
+                 "cancel_at": None}
+            self.live[side].append(o)
+            self.cur[side] = o
             self.actions += 2 if cur is not None else 1
             self.last_requote[side] = now
 
-    def _activate(self, now: float):
-        for side in (True, False):
-            o = self.orders[side]
-            if o is None or o["active"] or now < o["active_at"]:
-                continue
-            b = self.book
-            if (side and o["px"] >= b.ask - EPS) or ((not side) and o["px"] <= b.bid + EPS):
-                self.orders[side] = None
-                self.rejects += 1
-                continue
-            o["active"] = True
-
     def on_trade(self, px: float, sz: float, taker_buy: bool, now: float):
+        self.tox.on_trade(sz, taker_buy, now)
         if self.book is None:
             return
+        self._expire(now)
         self._activate(now)
         side = False if taker_buy else True  # a taker buy hits our ask; a taker sell hits our bid
-        o = self.orders[side]
-        if o is None or not o["active"]:
-            return
-        through = (px < o["px"] - EPS) if side else (px > o["px"] + EPS)
-        at = abs(px - o["px"]) < EPS
-        if through:
-            self._fill(side, o["px"], o["rem"], now)
-        elif at:
-            o["queue"] -= sz
-            if o["queue"] < 0:
-                q = min(o["rem"], -o["queue"])
-                o["queue"] = 0.0
-                self._fill(side, o["px"], q, now)
+        for o in list(self.live[side]):
+            if not o["active"]:
+                continue
+            through = (px < o["px"] - EPS) if side else (px > o["px"] + EPS)
+            at = abs(px - o["px"]) < EPS
+            if through:
+                self._fill(side, o, o["rem"], now)
+            elif at:
+                o["queue"] -= sz
+                if o["queue"] < 0:
+                    q = min(o["rem"], -o["queue"])
+                    o["queue"] = 0.0
+                    self._fill(side, o, q, now)
 
-    def _fill(self, is_buy: bool, px: float, sz: float, now: float):
+    def _fill(self, is_buy: bool, o: dict, sz: float, now: float):
+        px = o["px"]
         notional = px * sz
         fee = fee_per_fill(notional)
         self.pos += sz if is_buy else -sz
@@ -148,11 +195,9 @@ class PaperCoin:
         mid = self.book.mid if self.book else px
         self.max_abs_pos_usd = max(self.max_abs_pos_usd, abs(self.pos) * mid)
         self.pending_marks.append({"t": now, "buy": is_buy, "px": px, "n": notional})
-        o = self.orders[is_buy]
-        if o is not None:
-            o["rem"] -= sz
-            if o["rem"] <= EPS * max(1.0, o["sz"]):
-                self.orders[is_buy] = None
+        o["rem"] -= sz
+        if o["rem"] <= EPS * max(1.0, o["sz"]):
+            self._drop(is_buy, o)
 
     def _markouts(self, mid: float, now: float):
         keep = []
@@ -171,7 +216,8 @@ class PaperCoin:
     def result(self) -> dict:
         mid = self.book.mid if self.book else 0.0
         equity = self.cash + self.pos * mid
-        hours = max((self._last_t or 0) - (self.started or 0), 1e-9) / 3600
+        secs = max((self._last_t or 0) - (self.started or 0), 1e-9)
+        hours = secs / 3600
         cost = self.capital - equity
         out = {
             "name": self.name, "coin": self.coin, "hours": round(hours, 3), "fills": self.n_fills,
@@ -182,7 +228,9 @@ class PaperCoin:
             "open_position_usd": round(self.pos * mid, 2), "max_abs_position_usd": round(self.max_abs_pos_usd, 2),
             "actions": self.actions, "actions_per_hour": round(self.actions / hours, 1), "post_only_rejects": self.rejects,
             "skipped_requotes": self.skipped_requotes,
-            "paused_share": round(self.paused_s / (hours * 3600), 3) if hours > 0 else None,
+            "paused_share": round(self.paused_s / secs, 3),
+            "bid_blocked_share": round(self.blocked_s[True] / secs, 3),
+            "ask_blocked_share": round(self.blocked_s[False] / secs, 3),
         }
         for h in (10, 60):
             xs = self.marks[h]
@@ -207,6 +255,33 @@ class SideConvention:
         return (side == "B") == b_is_buy
 
 
+VARIANTS = {
+    # name: overrides on top of --order-usd / --max-pos-usd
+    "base": {},
+    "nopause": {"pause_move_bps": 1e9},
+    "skew2": {"skew_ticks_per_order": 2},
+    "cap120": {"max_pos_usd": 120.0},
+    "pause2": {"pause_move_bps": 2.0, "pause_window_s": 2.0, "pause_s": 3.0},
+    "imb1_50": {"imb_levels": 1, "imb_threshold": 0.5},
+    "imb1_30": {"imb_levels": 1, "imb_threshold": 0.3},
+    "imb3_30": {"imb_levels": 3, "imb_threshold": 0.3},
+    "flow": {"flow_window_s": 1.0, "flow_ratio": 0.5, "flow_hold_s": 1.0},
+    "combo": {"imb_levels": 1, "imb_threshold": 0.5, "flow_window_s": 1.0, "flow_ratio": 0.5, "flow_hold_s": 1.0,
+              "max_pos_usd": 120.0},
+}
+
+
+def build_variants(names: List[str], order_usd: float, max_pos_usd: float) -> Dict[str, Config]:
+    out = {}
+    for n in names:
+        if n not in VARIANTS:
+            raise SystemExit(f"unknown variant {n}; known: {', '.join(VARIANTS)}")
+        kw = {"order_usd": order_usd, "max_pos_usd": max_pos_usd}
+        kw.update(VARIANTS[n])
+        out[n] = Config(**kw)
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--coins", default="BTC,ETH,SOL,HYPE,XRP,DOGE")
@@ -215,19 +290,19 @@ def main():
     ap.add_argument("--order-usd", type=float, default=60.0)
     ap.add_argument("--max-pos-usd", type=float, default=300.0)
     ap.add_argument("--latency", type=float, default=0.25)
+    ap.add_argument("--max-actions-per-min", type=float, default=60.0)
+    ap.add_argument("--variants", default="base,nopause,skew2")
+    ap.add_argument("--save-every", type=float, default=600.0, help="seconds between snapshots of the results file")
     ap.add_argument("--out", default="paper_result.json")
     args = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
 
     szd = fetch_sz_decimals()
     coins = [c for c in args.coins.split(",") if c in szd]
-    variants = {
-        "base": Config(order_usd=args.order_usd, max_pos_usd=args.max_pos_usd),
-        "nopause": Config(order_usd=args.order_usd, max_pos_usd=args.max_pos_usd, pause_move_bps=1e9),
-        "skew2": Config(order_usd=args.order_usd, max_pos_usd=args.max_pos_usd, skew_ticks_per_order=2),
-    }
+    variants = build_variants([v for v in args.variants.split(",") if v], args.order_usd, args.max_pos_usd)
     engines: Dict[str, List[PaperCoin]] = {
-        c: [PaperCoin(c, cfg, args.capital, szd[c], args.latency, f"{c}:{v}") for v, cfg in variants.items()] for c in coins
+        c: [PaperCoin(c, cfg, args.capital, szd[c], args.latency, f"{c}:{v}", args.max_actions_per_min)
+            for v, cfg in variants.items()] for c in coins
     }
     conv = {c: SideConvention() for c in coins}
     lock = threading.Lock()
@@ -249,16 +324,20 @@ def main():
 
     feed = Feed(coins, on_book=on_book, on_trade=on_trade, url=MAINNET_WS)
     feed.start()
-    t_end = time.time() + args.hours * 3600
-    next_save = time.time() + 600
+    t0 = time.time()
+    t_end = t0 + args.hours * 3600
+    next_save = t0 + args.save_every
 
     def snapshot(final=False):
         with lock:
-            res = {"final": final, "ts": time.time(), "args": vars(args), "variants": {k: asdict(v) for k, v in variants.items()},
+            res = {"final": final, "ts": time.time(), "elapsed_h": round((time.time() - t0) / 3600, 3), "args": vars(args),
+                   "variants": {k: asdict(v) for k, v in variants.items()},
                    "reconnects": feed.reconnects, "side_votes": {c: conv[c].votes for c in coins},
                    "results": [e.result() for es in engines.values() for e in es]}
-        with open(args.out, "w") as f:
+        tmp = args.out + ".tmp"
+        with open(tmp, "w") as f:
             json.dump(res, f, indent=1)
+        os.replace(tmp, args.out)  # readers never see a half-written file
         return res
 
     while time.time() < t_end:
@@ -270,7 +349,7 @@ def main():
         log.info(line)
         if time.time() >= next_save:
             snapshot()
-            next_save = time.time() + 600
+            next_save = time.time() + args.save_every
     feed.stop()
     res = snapshot(final=True)
     for r in res["results"]:

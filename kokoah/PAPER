@@ -1,2 +1,4 @@
-BTC,ETH,SOL,HYPE,XRP,DOGE
-1,3
+BTC,ETH,SOL,HYPE
+5
+base,cap120,pause2,imb1_50,imb1_30,imb3_30,flow,combo
+f1

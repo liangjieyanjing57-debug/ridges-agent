@@ -1,5 +1,7 @@
 # Paper test of the Kokoah maker bot: simulated orders against live public Hyperliquid data.
-# No account, no keys, no orders. Triggered by editing kokoah/PAPER (line 1: coins, line 2: hours per run, comma-separated).
+# No account, no keys, no orders. Triggered by editing kokoah/PAPER:
+#   line 1: coins   line 2: hours per job, comma-separated   line 3: variants (see VARIANTS in paper.py)   line 4: tag
+# Results go to the kokoah-paper-data branch: live_<tag>_<h>h.json every 10 minutes, latest_<tag>_<h>h.json at the end.
 name: kokoah-paper
 
 on:
@@ -10,10 +12,6 @@ on:
 
 permissions:
   contents: write
-
-concurrency:
-  group: kokoah-paper
-  cancel-in-progress: false
 
 jobs:
   plan:
@@ -47,36 +45,31 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -q websocket-client==1.8.0
-      - name: Paper run
+      - name: Paper run (snapshot pushed every 10 minutes)
+        env:
+          TOKEN: ${{ github.token }}
         run: |
           coins="$(sed -n 1p kokoah/PAPER | tr -d ' ')"
-          python -m kokoah.paper --coins "$coins" --hours "${{ matrix.hours }}" --out "paper_${{ matrix.hours }}h.json"
-      - name: Save on the kokoah-paper-data branch
+          variants="$(sed -n 3p kokoah/PAPER | tr -d ' ')"
+          tag="$(sed -n 4p kokoah/PAPER | tr -d ' ')"
+          [ -n "$variants" ] || variants="base,nopause,skew2"
+          [ -n "$tag" ] || tag="t"
+          h="${{ matrix.hours }}"
+          out="paper_${tag}_${h}h.json"
+          echo "OUT=$out" >> "$GITHUB_ENV"
+          echo "DEST=${tag}_${h}h" >> "$GITHUB_ENV"
+          python -m kokoah.paper --coins "$coins" --hours "$h" --variants "$variants" \
+            --max-actions-per-min 120 --save-every 300 --out "$out" &
+          pid=$!
+          while kill -0 "$pid" 2>/dev/null; do
+            for i in $(seq 60); do sleep 10; kill -0 "$pid" 2>/dev/null || break; done
+            bash kokoah/ci_save.sh "$out" "live_${tag}_${h}h.json" || true
+          done
+          wait "$pid"
+      - name: Save the final result
         if: always()
         env:
           TOKEN: ${{ github.token }}
         run: |
-          f="paper_${{ matrix.hours }}h.json"
-          test -f "$f" || exit 0
-          stamp="$(date -u +%Y-%m-%d-%H%M)-${GITHUB_RUN_ID}-${{ matrix.hours }}h"
-          mkdir /tmp/store && cd /tmp/store
-          git init -q
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git remote add origin "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}"
-          for i in 1 2 3 4 5; do
-            rm -rf /tmp/store/* /tmp/store/.git/index 2>/dev/null || true
-            if git ls-remote --exit-code --heads origin kokoah-paper-data >/dev/null 2>&1; then
-              git fetch -q origin kokoah-paper-data && git checkout -q -B kokoah-paper-data FETCH_HEAD
-            else
-              git checkout -q --orphan kokoah-paper-data
-            fi
-            mkdir -p runs
-            cp "$GITHUB_WORKSPACE/$f" "runs/$stamp.json"
-            cp "$GITHUB_WORKSPACE/$f" "latest_${{ matrix.hours }}h.json"
-            git add -A
-            git commit -q -m "kokoah paper $stamp" || true
-            if git push -q origin kokoah-paper-data; then exit 0; fi
-            sleep $((RANDOM % 20 + 5))
-          done
-          exit 1
+          stamp="$(date -u +%Y-%m-%d-%H%M)-${GITHUB_RUN_ID}-${DEST:-x}"
+          bash kokoah/ci_save.sh "${OUT:-}" "latest_${DEST:-x}.json" "$stamp.json"

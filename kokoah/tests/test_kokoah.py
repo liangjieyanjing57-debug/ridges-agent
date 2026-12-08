@@ -5,8 +5,8 @@ import unittest
 
 from kokoah import live
 from kokoah.paper import PaperCoin
-from kokoah.strategy import (HL_MAKER_FEE, KOKOAH_BUILDER, KOKOAH_FEE, Book, Config, desired_quotes, price_tick,
-                             round_px, round_sz)
+from kokoah.strategy import (HL_MAKER_FEE, KOKOAH_BUILDER, KOKOAH_FEE, Book, Config, ToxicGuard, book_imbalance,
+                             desired_quotes, price_tick, round_px, round_sz)
 
 
 class StrategyTests(unittest.TestCase):
@@ -55,7 +55,63 @@ class StrategyTests(unittest.TestCase):
         self.assertEqual(q[False].px, 91004.0)
 
 
+class FilterTests(unittest.TestCase):
+    def test_imbalance_blocks_the_thin_side(self):
+        cfg = Config(imb_levels=1, imb_threshold=0.5)
+        g = ToxicGuard(cfg)
+        heavy_bids = Book(100.0, 100.1, 9.0, 1.0, 0.0, [(100.0, 9.0)], [(100.1, 1.0)])
+        self.assertAlmostEqual(book_imbalance(heavy_bids, 1), 0.8)
+        self.assertEqual(g.sides(heavy_bids, 1.0), (False, True))   # asks about to be run over: pull the ask
+        heavy_asks = Book(100.0, 100.1, 1.0, 9.0, 0.0, [(100.0, 1.0)], [(100.1, 9.0)])
+        self.assertEqual(g.sides(heavy_asks, 1.0), (True, False))
+        even = Book(100.0, 100.1, 5.0, 4.0, 0.0, [(100.0, 5.0)], [(100.1, 4.0)])
+        self.assertEqual(g.sides(even, 1.0), (False, False))
+
+    def test_flow_blocks_for_hold_time(self):
+        cfg = Config(flow_window_s=1.0, flow_ratio=0.5, flow_hold_s=2.0)
+        g = ToxicGuard(cfg)
+        b = Book(100.0, 100.1, 4.0, 4.0, 0.0, [(100.0, 4.0)], [(100.1, 4.0)])
+        g.on_trade(1.5, True, 10.0)
+        self.assertEqual(g.sides(b, 10.1), (False, False))   # 1.5 < 0.5 x 4
+        g.on_trade(1.0, True, 10.2)
+        self.assertEqual(g.sides(b, 10.3), (False, True))    # 2.5 >= 2: buyers are eating the ask
+        self.assertEqual(g.sides(b, 12.0), (False, True))    # trades left the window, but the hold lasts to 12.3
+        self.assertEqual(g.sides(b, 12.4), (False, False))
+
+    def test_blocked_side_is_not_quoted(self):
+        b = Book(91000.0, 91001.0, 1.0, 1.0, 0.0, [(91000.0, 1.0)], [(91001.0, 1.0)])
+        q = desired_quotes(b, 0.0, Config(), 5, paused=False, block_ask=True)
+        self.assertEqual([x.is_buy for x in q], [True])
+        q = desired_quotes(b, 0.0, Config(), 5, paused=False, block_bid=True, block_ask=True)
+        self.assertEqual(q, [])
+
+
 class PaperTests(unittest.TestCase):
+    def test_cancel_takes_latency_and_order_stays_fillable(self):
+        cfg = Config(order_usd=50, max_pos_usd=300, pause_move_bps=1e9, requote_min_s=0, improve_when_wide=False,
+                     imb_levels=1, imb_threshold=0.5)
+        e = PaperCoin("X", cfg, 100.0, 2, latency_s=0.3)
+        even = Book(100.0, 100.1, 5.0, 5.0, 0.0, [(100.0, 5.0)], [(100.1, 5.0)])
+        e.on_book(even, 1.0)
+        e.on_book(even, 1.4)  # both orders active now
+        self.assertTrue(e.live[True][0]["active"])
+        heavy_asks = Book(100.0, 100.1, 1.0, 9.0, 0.0, [(100.0, 1.0)], [(100.1, 9.0)])
+        e.on_book(heavy_asks, 2.0)  # filter pulls the bid; the cancel lands at 2.3
+        self.assertIsNone(e.cur[True])
+        self.assertEqual(len(e.live[True]), 1)
+        e.on_trade(99.9, 10.0, False, 2.1)  # sweep before the cancel lands: we still get filled
+        self.assertGreater(e.pos, 0)
+        pos = e.pos
+        e2 = PaperCoin("X", cfg, 100.0, 2, latency_s=0.3)
+        e2.on_book(even, 1.0)
+        e2.on_book(even, 1.4)
+        e2.on_book(heavy_asks, 2.0)
+        e2.on_trade(99.9, 10.0, False, 2.35)  # sweep after the cancel landed: no fill
+        self.assertEqual(e2.pos, 0.0)
+        self.assertEqual(e2.live[True], [])
+        self.assertGreater(pos, 0)
+
+
     def test_queue_and_through_fills(self):
         cfg = Config(order_usd=50, max_pos_usd=300, pause_move_bps=1e9, requote_min_s=0, improve_when_wide=False)
         e = PaperCoin("X", cfg, 100.0, 2, latency_s=0.0)
