@@ -1,5 +1,5 @@
-xyz:SP500,xyz:XYZ100,BTC
-2
-base,base@prop,cap120@prop,imb1_50@prop,flow@prop,combo@prop,big@prop,bigimb@prop
-h1
+xyz:SP500,xyz:XYZ100
+3
+base,base@prop,big@prop,huge@prop,imb1_50@prop,bigimb@prop,flow@prop
+m1
 1000,3000

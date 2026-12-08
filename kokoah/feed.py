@@ -83,7 +83,7 @@ class Feed(threading.Thread):
             for t in msg.get("data") or []:
                 try:
                     xt = float(t["time"]) / 1000 if t.get("time") is not None else None
-                    self.on_trade(t["coin"], float(t["px"]), float(t["sz"]), t["side"], time.time(), xt)
+                    self.on_trade(t["coin"], float(t["px"]), float(t["sz"]), t["side"], time.time(), xt, t.get("users"))
                 except Exception:
                     log.exception("trade handler failed")
 

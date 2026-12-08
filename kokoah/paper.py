@@ -54,6 +54,18 @@ def fetch_sz_decimals(coins: Optional[List[str]] = None, url: str = "https://api
     return out
 
 
+def fetch_miner_addresses(url: str = "https://api.kokoah.com/subnet/leaderboard") -> set:
+    """Addresses of registered Kokoah miners (public leaderboard). Fills against them earn no Kokoah credit."""
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (kokoah-paper)"})
+        with urllib.request.urlopen(req, timeout=30) as r:
+            rows = json.loads(r.read().decode())
+        return {str(x["address"]).lower() for x in rows if x.get("address")}
+    except Exception as e:  # the test still runs; the share then reads 0
+        log.warning("could not load Kokoah miner list: %r", e)
+        return set()
+
+
 class PaperCoin:
     """One simulated bot on one coin. Orders and cancels both take `latency_s` to reach the exchange: an order is not
     fillable before then, and an order we cancel stays fillable until then. Our order joins the back of its price level."""
@@ -94,6 +106,7 @@ class PaperCoin:
         self.bucket = max_actions_per_min / 2
         self.bucket_t = None
         self.skipped_requotes = 0
+        self.miner_volume = 0.0   # fills whose counterparty (the taker) is a registered Kokoah miner: Kokoah gives no credit
 
     @property
     def orders(self) -> Dict[bool, Optional[dict]]:
@@ -219,7 +232,7 @@ class PaperCoin:
             self.actions += 2 if cur is not None else 1
             self.last_requote[side] = now
 
-    def on_trade(self, px: float, sz: float, taker_buy: bool, now: float):
+    def on_trade(self, px: float, sz: float, taker_buy: bool, now: float, taker_is_miner: bool = False):
         self.tox.on_trade(sz, taker_buy, now)
         if self.book is None:
             return
@@ -232,7 +245,7 @@ class PaperCoin:
             through = (px < o["px"] - EPS) if side else (px > o["px"] + EPS)
             at = abs(px - o["px"]) < EPS
             if through:
-                self._fill(side, o, o["rem"], now)
+                self._fill(side, o, o["rem"], now, taker_is_miner)
             elif at:
                 o["queue"] -= sz
                 if o["queue"] < 0:
@@ -241,11 +254,13 @@ class PaperCoin:
                     o["queue"] = 0.0
                     if "behind" in o and over > q:
                         o["behind"] = max(0.0, o["behind"] - (over - q))
-                    self._fill(side, o, q, now)
+                    self._fill(side, o, q, now, taker_is_miner)
 
-    def _fill(self, is_buy: bool, o: dict, sz: float, now: float):
+    def _fill(self, is_buy: bool, o: dict, sz: float, now: float, vs_miner: bool = False):
         px = o["px"]
         notional = px * sz
+        if vs_miner:
+            self.miner_volume += notional
         fee = notional * (self.maker_fee + KOKOAH_FEE)
         self.pos += sz if is_buy else -sz
         self.cash += -notional if is_buy else notional
@@ -286,6 +301,9 @@ class PaperCoin:
             "volume_usd": round(self.volume, 2), "volume_per_hour": round(self.volume / hours, 2),
             "fees_usd": round(self.fees, 4), "equity_change_usd": round(equity - self.capital, 4),
             "cost_pct_of_volume": round(cost / self.volume * 100, 5) if self.volume else None,
+            "vs_miner_share": round(self.miner_volume / self.volume, 4) if self.volume else None,
+            "cost_pct_of_credited_volume": (round(cost / (self.volume - self.miner_volume) * 100, 5)
+                                            if self.volume - self.miner_volume > 0 else None),
             "trading_pnl_excl_fees_usd": round(equity - self.capital + self.fees, 4),
             "open_position_usd": round(self.pos * mid, 2), "max_abs_position_usd": round(self.max_abs_pos_usd, 2),
             "actions": self.actions, "actions_per_hour": round(self.actions / hours, 1), "post_only_rejects": self.rejects,
@@ -331,7 +349,7 @@ class TakerProbe:
         self.started = None
         self.last = None
 
-    def on_trade(self, px, sz, taker_buy, now):
+    def on_trade(self, px, sz, taker_buy, now, taker_is_miner=False):
         pass
 
     def on_book(self, book: Book, now: float):
@@ -407,6 +425,7 @@ VARIANTS = {
               "max_pos_usd": 120.0},
     "big": {"order_usd": 150.0, "max_pos_usd": 600.0},
     "bigimb": {"order_usd": 150.0, "max_pos_usd": 600.0, "imb_levels": 1, "imb_threshold": 0.5},
+    "huge": {"order_usd": 300.0, "max_pos_usd": 1200.0},
 }
 
 
@@ -456,6 +475,9 @@ def main():
         for n in [float(x) for x in args.taker_notionals.split(",") if x]:
             engines[c].append(TakerProbe(c, n, hold_s=args.taker_hold_s))
     conv = {c: SideConvention() for c in coins}
+    miners = fetch_miner_addresses()
+    log.info("Kokoah miner addresses: %d", len(miners))
+    mkt = {c: {"taker_usd": 0.0, "miner_taker_usd": 0.0, "miner_either_usd": 0.0, "trades": 0, "with_users": 0} for c in coins}
     lock = threading.Lock()
     # Books and trades come on separate subscriptions and can arrive out of order. Buffer them briefly and replay in
     # exchange-time order (a block's trades before that block's book), with the engines' clock = exchange time.
@@ -479,8 +501,8 @@ def main():
     def on_book(coin, book):
         push(book.xt, 1, ("book", coin, book))
 
-    def on_trade(coin, px, sz, side, now, xt=None):
-        push(xt, 0, ("trade", coin, px, sz, side))
+    def on_trade(coin, px, sz, side, now, xt=None, users=None):
+        push(xt, 0, ("trade", coin, px, sz, side, users))
 
     def dispatch(final=False):
         with hlock:
@@ -499,13 +521,25 @@ def main():
                     for e in engines.get(coin, []):
                         e.on_book(book, xt)
                 else:
-                    _, coin, px, sz, side = payload
+                    _, coin, px, sz, side, users = payload
                     es = engines.get(coin, [])
                     if not es:
                         continue
                     tb = conv[coin].taker_buy(side, px, es[0].book if es else None)
+                    m = mkt[coin]
+                    m["trades"] += 1
+                    m["taker_usd"] += px * sz
+                    vs_miner = False
+                    if users and len(users) == 2:   # [buyer, seller]
+                        m["with_users"] += 1
+                        taker = str(users[0] if tb else users[1]).lower()
+                        vs_miner = taker in miners
+                        if vs_miner:
+                            m["miner_taker_usd"] += px * sz
+                        if str(users[0]).lower() in miners or str(users[1]).lower() in miners:
+                            m["miner_either_usd"] += px * sz
                     for e in es:
-                        e.on_trade(px, sz, tb, xt)
+                        e.on_trade(px, sz, tb, xt, vs_miner)
 
     feed = Feed(coins, on_book=on_book, on_trade=on_trade, url=MAINNET_WS)
     feed.start()
@@ -518,7 +552,7 @@ def main():
             res = {"final": final, "ts": time.time(), "elapsed_h": round((time.time() - t0) / 3600, 3), "args": vars(args),
                    "variants": {k: dict(asdict(v[0]), queue_model=v[1]) for k, v in variants.items()},
                    "reconnects": feed.reconnects, "side_votes": {c: conv[c].votes for c in coins},
-                   "late_events": stats["late_events"],
+                   "late_events": stats["late_events"], "kokoah_miners": len(miners), "market": mkt,
                    "results": [e.result() for es in engines.values() for e in es]}
         tmp = args.out + ".tmp"
         with open(tmp, "w") as f:

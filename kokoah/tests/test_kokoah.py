@@ -162,6 +162,21 @@ class PaperTests(unittest.TestCase):
         self.assertAlmostEqual(e.cash, 100.0 - notional - e.fees)
 
 
+class MinerCreditTests(unittest.TestCase):
+    def test_fills_against_miners_are_not_credited(self):
+        cfg = Config(order_usd=50, max_pos_usd=300, pause_move_bps=1e9, requote_min_s=0, improve_when_wide=False)
+        e = PaperCoin("X", cfg, 100.0, 2, latency_s=0.0)
+        b = Book(100.0, 100.1, 5.0, 5.0, 0.0, [(100.0, 5.0)], [(100.1, 5.0)])
+        e.on_book(b, 1.0)
+        e.on_book(b, 1.1)
+        e.on_trade(99.9, 10.0, False, 1.2, True)    # a miner sells through our bid: filled, but no credit
+        e.on_book(b, 1.3)
+        e.on_trade(100.2, 10.0, True, 1.4, False)   # someone else buys through our ask: credited
+        r = e.result()
+        self.assertAlmostEqual(r["vs_miner_share"], 0.5, places=2)
+        self.assertGreater(r["cost_pct_of_credited_volume"], r["cost_pct_of_volume"])
+
+
 class TakerProbeTests(unittest.TestCase):
     def test_vwap_and_round_trip_cost(self):
         self.assertAlmostEqual(vwap_take([(100.0, 5.0), (101.0, 5.0)], 500.0), 100.0)
