@@ -31,7 +31,7 @@ jobs:
         run: |
           gcc -O2 -o dlsmc dlsmc.c
           pip install -q wandb
-          bash site_probe.sh || true
+          bash site_data.sh || true
           python cliq.py || true
       - name: Store the result on a branch
         if: always()
