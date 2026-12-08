@@ -42,7 +42,24 @@ async def chain():
             tao_usd = float(getattr(tao_usd, "tao", tao_usd))
         except Exception as e:
             tao_usd = repr(e)[:200]
-        return {"block": block, "sn39_tao_per_alpha": p, "tao_usd_chain": tao_usd}
+        out = {"block": block, "sn39_tao_per_alpha": p, "tao_usd_chain": tao_usd}
+        p11 = prices.get(11)
+        out["sn11_tao_per_alpha"] = float(getattr(p11, "tao", p11)) if p11 is not None else None
+        try:  # our SN11 provider hotkey (public address): is it earning?
+            mg = await c.read("metagraph", netuid=11)
+            hk = "5GguVFuW4rzGEEyzpGELE6MTu1TcJgZDV7RWE4b4iJHz64Em"
+            hks = [str(h) for h in (mg.get("hotkeys") or [])]
+            if hk in hks:
+                i = hks.index(hk)
+                for k in ("emission", "incentives", "block_at_registration", "tempo", "last_update"):
+                    v = mg.get(k)
+                    out["sn11_" + k] = str(v[i]) if isinstance(v, (list, tuple)) and len(v) > i else str(v)
+                out["sn11_uid"] = i
+                em = mg.get("emission") or []
+                out["sn11_total_emission"] = str(sum(float(getattr(x, "tao", x) or 0) for x in em))
+        except Exception as e:
+            out["sn11_err"] = repr(e)[:300]
+        return out
 
 
 try:
