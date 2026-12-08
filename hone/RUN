@@ -1,0 +1,4 @@
+# Hone offline test. Approved by the owner on 2026-12-08 12:53 JST: at most $2.80 in total.
+# <OpenRouter model>   <reasoning effort>   <cap USD per task>   (each line runs on both sample tasks)
+moonshotai/kimi-k3     high                 1.00
+minimax/minimax-m4     high                 0.40
