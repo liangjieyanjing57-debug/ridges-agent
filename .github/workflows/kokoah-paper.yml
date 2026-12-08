@@ -1,0 +1,82 @@
+# Paper test of the Kokoah maker bot: simulated orders against live public Hyperliquid data.
+# No account, no keys, no orders. Triggered by editing kokoah/PAPER (line 1: coins, line 2: hours per run, comma-separated).
+name: kokoah-paper
+
+on:
+  push:
+    branches: [main]
+    paths: [kokoah/PAPER]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: kokoah-paper
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      hours: ${{ steps.p.outputs.hours }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: kokoah
+          persist-credentials: false
+      - id: p
+        run: |
+          h="$(sed -n 2p kokoah/PAPER | tr -d ' ')"
+          python3 -c "import json,sys; print('hours='+json.dumps([float(x) for x in sys.argv[1].split(',') if x]))" "$h" >> "$GITHUB_OUTPUT"
+
+  paper:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        hours: ${{ fromJson(needs.plan.outputs.hours) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: kokoah
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q websocket-client==1.8.0
+      - name: Paper run
+        run: |
+          coins="$(sed -n 1p kokoah/PAPER | tr -d ' ')"
+          python -m kokoah.paper --coins "$coins" --hours "${{ matrix.hours }}" --out "paper_${{ matrix.hours }}h.json"
+      - name: Save on the kokoah-paper-data branch
+        if: always()
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          f="paper_${{ matrix.hours }}h.json"
+          test -f "$f" || exit 0
+          stamp="$(date -u +%Y-%m-%d-%H%M)-${GITHUB_RUN_ID}-${{ matrix.hours }}h"
+          mkdir /tmp/store && cd /tmp/store
+          git init -q
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote add origin "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}"
+          for i in 1 2 3 4 5; do
+            rm -rf /tmp/store/* /tmp/store/.git/index 2>/dev/null || true
+            if git ls-remote --exit-code --heads origin kokoah-paper-data >/dev/null 2>&1; then
+              git fetch -q origin kokoah-paper-data && git checkout -q -B kokoah-paper-data FETCH_HEAD
+            else
+              git checkout -q --orphan kokoah-paper-data
+            fi
+            mkdir -p runs
+            cp "$GITHUB_WORKSPACE/$f" "runs/$stamp.json"
+            cp "$GITHUB_WORKSPACE/$f" "latest_${{ matrix.hours }}h.json"
+            git add -A
+            git commit -q -m "kokoah paper $stamp" || true
+            if git push -q origin kokoah-paper-data; then exit 0; fi
+            sleep $((RANDOM % 20 + 5))
+          done
+          exit 1
