@@ -20,6 +20,9 @@ jobs:
         run: pip install -q bittensor==11.3.8
       - name: Scan the chain
         run: python scan.py
+      - name: Read REAX commitments
+        if: always()
+        run: python reax.py || true
       - name: Store the result on a branch
         if: always()
         run: |
