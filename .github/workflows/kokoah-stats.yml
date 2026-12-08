@@ -1,0 +1,31 @@
+# Snapshot of Kokoah's public subnet stats, TAO/alpha prices and Hyperliquid market stats. Triggered by editing kokoah/STATS.
+name: kokoah-stats
+on:
+  push:
+    branches: [main]
+    paths: [kokoah/STATS]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: kokoah
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q bittensor==11.3.8
+      - run: python kokoah/stats_fetch.py
+      - name: Save on the kokoah-paper-data branch
+        if: always()
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          stamp="$(date -u +%Y-%m-%d-%H%M)"
+          tar czf "/tmp/stats-$stamp.tgz" stats
+          bash kokoah/ci_save.sh "/tmp/stats-$stamp.tgz" "stats/latest.tgz" "stats-$stamp.tgz"
