@@ -140,7 +140,7 @@ class Bot:
     # ---- checks --------------------------------------------------------------
     def check(self, strict: bool) -> bool:
         ok = True
-        pos, eq, _ = self.state()
+        pos, eq, st = self.state()
         print(f"口座: {self.addr}  口座価値 ${eq:,.2f}  {self.coin} の持ち高 {pos}")
         if eq < 20:
             print("× 口座価値が$20未満です。入金を確認してください。"); ok = False
@@ -161,6 +161,12 @@ class Bot:
                 print("× Kokoahの手数料が未承認です。KokoahのEnable tradingで承認してください。"); ok = False
         else:
             print("△ ビルダーコードなしで動かします（テストネット用）。この取引はKokoahに数えられません。")
+        others = [p["position"]["coin"] for p in st.get("assetPositions", [])
+                  if p["position"]["coin"] != self.coin and float(p["position"].get("szi", 0) or 0) != 0]
+        if others:
+            print(f"{'×' if strict else '△'} 他の銘柄の持ち高があります（{', '.join(others)}）。その値動きでコストの計測が狂うので、閉じてから始めてください。")
+            if strict and not self.args.allow_existing_position:
+                ok = False
         if strict and abs(pos) > 0 and not self.args.allow_existing_position:
             print("× すでに持ち高があります。測定をきれいにするため、持ち高ゼロから始めてください。"); ok = False
         return ok
@@ -349,7 +355,7 @@ class Bot:
                         log.warning("dead-man switch failed: %s", e)
                     last_deadman = now
                 book = self.feed.latest(self.coin)
-                if book is None or now - book.ts > 5:
+                if book is None or now - book.ts > 10:
                     if any(self.orders.values()):
                         self.cancel_all()
                     time.sleep(1)
