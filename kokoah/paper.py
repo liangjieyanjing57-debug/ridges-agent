@@ -19,18 +19,39 @@ from dataclasses import asdict
 from typing import Dict, List, Optional
 
 from .feed import MAINNET_WS, Feed
-from .strategy import Book, Config, PauseGuard, ToxicGuard, desired_quotes, fee_per_fill
+from .strategy import KOKOAH_FEE, Book, Config, PauseGuard, ToxicGuard, desired_quotes
 
 EPS = 1e-9
 REORDER_S = 0.5  # how long to hold events so that a block's trades and book can be replayed in order
 log = logging.getLogger("paper")
 
 
-def fetch_sz_decimals(url: str = "https://api.hyperliquid.xyz/info") -> Dict[str, int]:
-    req = urllib.request.Request(url, data=json.dumps({"type": "meta"}).encode(), headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=30) as r:
-        meta = json.loads(r.read().decode())
-    return {u["name"]: int(u["szDecimals"]) for u in meta["universe"] if not u.get("isDelisted")}
+# Hyperliquid's own fee per fill at the base tier, measured from public fills of Kokoah miners on 2026-12-08:
+# main perps maker 0.015% / taker 0.045%; HIP-3 markets such as xyz:SP500 (growth mode) maker 0.003% / taker 0.009%.
+HL_FEES = {"main": (0.00015, 0.00045), "hip3": (0.00003, 0.00009)}
+
+
+def hl_fees(coin: str) -> tuple:
+    return HL_FEES["hip3" if ":" in coin else "main"]
+
+
+def fetch_sz_decimals(coins: Optional[List[str]] = None, url: str = "https://api.hyperliquid.xyz/info") -> Dict[str, int]:
+    """szDecimals for the main perp dex plus any HIP-3 dex named in `coins` (e.g. 'xyz:SP500')."""
+    dexes = [""] + sorted({c.split(":")[0] for c in (coins or []) if ":" in c})
+    out: Dict[str, int] = {}
+    for dex in dexes:
+        body = {"type": "meta"} if not dex else {"type": "meta", "dex": dex}
+        req = urllib.request.Request(url, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=30) as r:
+            meta = json.loads(r.read().decode())
+        for u in meta["universe"]:
+            if u.get("isDelisted"):
+                continue
+            name = u["name"]
+            if dex and not name.startswith(dex + ":"):
+                name = f"{dex}:{name}"
+            out[name] = int(u["szDecimals"])
+    return out
 
 
 class PaperCoin:
@@ -38,13 +59,14 @@ class PaperCoin:
     fillable before then, and an order we cancel stays fillable until then. Our order joins the back of its price level."""
 
     def __init__(self, coin: str, cfg: Config, capital: float, sz_decimals: int, latency_s: float = 0.25, name: str = "",
-                 max_actions_per_min: float = 60.0, queue_model: str = "back"):
+                 max_actions_per_min: float = 60.0, queue_model: str = "back", maker_fee: Optional[float] = None):
         if queue_model not in ("back", "prop"):
             raise ValueError("queue_model must be 'back' or 'prop'")
         self.coin, self.cfg, self.szd, self.latency = coin, cfg, sz_decimals, latency_s
         # back: only trades at our price move us up the queue (pessimistic: every cancel is assumed to be behind us).
         # prop: cancels at our level come out of the size ahead of and behind us in proportion (new size joins behind).
         self.queue_model = queue_model
+        self.maker_fee = hl_fees(coin)[0] if maker_fee is None else maker_fee
         self.name = name or coin
         self.capital = capital
         self.cash = capital
@@ -224,7 +246,7 @@ class PaperCoin:
     def _fill(self, is_buy: bool, o: dict, sz: float, now: float):
         px = o["px"]
         notional = px * sz
-        fee = fee_per_fill(notional)
+        fee = notional * (self.maker_fee + KOKOAH_FEE)
         self.pos += sz if is_buy else -sz
         self.cash += -notional if is_buy else notional
         self.cash -= fee
@@ -277,6 +299,81 @@ class PaperCoin:
             w = sum(n for _, n in xs)
             out[f"markout_{h}s_bps"] = round(sum(e * n for e, n in xs) / w * 1e4, 3) if w else None
         return out
+
+
+def vwap_take(levels: list, notional: float) -> Optional[float]:
+    """Average price paid to take `notional` USD from these levels (best first); None if the book is too thin."""
+    got = qty = 0.0
+    for px, sz in levels:
+        take = min(sz * px, notional - got)
+        got += take
+        qty += take / px
+        if got >= notional - 1e-9:
+            return got / qty
+    return None
+
+
+class TakerProbe:
+    """What taker round trips would cost: every `every_s` seconds, take `notional` from the book (alternately buying and
+    selling first), then close it by taking from the other side `hold_s` later. Reports cost per $ of volume."""
+
+    def __init__(self, coin: str, notional: float, hold_s: float = 0.3, every_s: float = 2.0, name: str = ""):
+        self.coin, self.notional, self.hold_s, self.every_s = coin, notional, hold_s, every_s
+        self.name = name or f"{coin}:taker{int(notional)}"
+        self.taker_fee = hl_fees(coin)[1]
+        self.book: Optional[Book] = None
+        self.open: List[tuple] = []
+        self.costs: List[float] = []      # bps of volume, excluding fees (spread + move while holding)
+        self.spreads: List[float] = []    # quoted spread in bps at entry
+        self.next_t: Optional[float] = None
+        self.buy_first = True
+        self.thin = 0
+        self.started = None
+        self.last = None
+
+    def on_trade(self, px, sz, taker_buy, now):
+        pass
+
+    def on_book(self, book: Book, now: float):
+        self.book = book
+        self.started = self.started or now
+        self.last = now
+        for o in list(self.open):
+            t_close, buy_first, entry = o
+            if now < t_close:
+                continue
+            self.open.remove(o)
+            px = vwap_take(book.bids if buy_first else book.asks, self.notional)
+            if px is None:
+                self.thin += 1
+                continue
+            pnl = (px - entry) / entry if buy_first else (entry - px) / entry
+            self.costs.append(-pnl / 2 * 1e4)  # a round trip is two legs of volume
+        if self.next_t is None or now >= self.next_t:
+            px = vwap_take(book.asks if self.buy_first else book.bids, self.notional)
+            if px is None:
+                self.thin += 1
+            else:
+                self.open.append((now + self.hold_s, self.buy_first, px))
+                self.spreads.append((book.ask - book.bid) / book.mid * 1e4)
+                self.buy_first = not self.buy_first
+            self.next_t = now + self.every_s
+
+    def result(self) -> dict:
+        xs = sorted(self.costs)
+        n = len(xs)
+        fee_bps = (self.taker_fee + KOKOAH_FEE) * 1e4
+        mean = sum(xs) / n if n else None
+        sp = sorted(self.spreads)
+        return {"name": self.name, "coin": self.coin, "kind": "taker_round_trip", "notional": self.notional,
+                "hold_s": self.hold_s, "round_trips": n, "thin_book_misses": self.thin,
+                "hours": round(((self.last or 0) - (self.started or 0)) / 3600, 3),
+                "cost_ex_fees_bps": round(mean, 3) if n else None,
+                "cost_ex_fees_p50_bps": round(xs[n // 2], 3) if n else None,
+                "cost_ex_fees_p90_bps": round(xs[int(n * 0.9)], 3) if n else None,
+                "spread_median_bps": round(sp[len(sp) // 2], 3) if sp else None,
+                "fees_bps": round(fee_bps, 3),
+                "cost_pct_of_volume": round((mean + fee_bps) / 100, 5) if n else None}
 
 
 class SideConvention:
@@ -337,18 +434,27 @@ def main():
     ap.add_argument("--latency", type=float, default=0.25)
     ap.add_argument("--max-actions-per-min", type=float, default=60.0)
     ap.add_argument("--variants", default="base,nopause,skew2")
+    ap.add_argument("--taker-notionals", default="", help="e.g. 1000,3000: also measure taker round trips of these sizes")
+    ap.add_argument("--taker-hold-s", type=float, default=0.3)
     ap.add_argument("--save-every", type=float, default=600.0, help="seconds between snapshots of the results file")
     ap.add_argument("--out", default="paper_result.json")
     args = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
 
-    szd = fetch_sz_decimals()
-    coins = [c for c in args.coins.split(",") if c in szd]
+    want = [c for c in args.coins.split(",") if c]
+    szd = fetch_sz_decimals(want)
+    coins = [c for c in want if c in szd]
+    missing = [c for c in want if c not in szd]
+    if missing:
+        log.warning("not listed, skipped: %s", ",".join(missing))
     variants = build_variants([v for v in args.variants.split(",") if v], args.order_usd, args.max_pos_usd)
     engines: Dict[str, List[PaperCoin]] = {
         c: [PaperCoin(c, cfg, args.capital, szd[c], args.latency, f"{c}:{v}", args.max_actions_per_min, qm)
             for v, (cfg, qm) in variants.items()] for c in coins
     }
+    for c in coins:
+        for n in [float(x) for x in args.taker_notionals.split(",") if x]:
+            engines[c].append(TakerProbe(c, n, hold_s=args.taker_hold_s))
     conv = {c: SideConvention() for c in coins}
     lock = threading.Lock()
     # Books and trades come on separate subscriptions and can arrive out of order. Buffer them briefly and replay in
@@ -397,7 +503,7 @@ def main():
                     es = engines.get(coin, [])
                     if not es:
                         continue
-                    tb = conv[coin].taker_buy(side, px, es[0].book)
+                    tb = conv[coin].taker_buy(side, px, es[0].book if es else None)
                     for e in es:
                         e.on_trade(px, sz, tb, xt)
 
@@ -430,7 +536,7 @@ def main():
         with lock:
             line = " | ".join(
                 f"{e.name} vol ${e.volume:,.0f} fills {e.n_fills} eq {e.cash + e.pos * (e.book.mid if e.book else 0) - e.capital:+.2f}"
-                for es in engines.values() for e in es if e.name.endswith(":base"))
+                for es in engines.values() for e in es if e.name.endswith(":base") or e.name.endswith(":base@prop"))
         log.info(line)
         if time.time() >= next_save:
             snapshot()

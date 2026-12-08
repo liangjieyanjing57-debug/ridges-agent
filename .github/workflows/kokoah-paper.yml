@@ -1,6 +1,7 @@
 # Paper test of the Kokoah maker bot: simulated orders against live public Hyperliquid data.
 # No account, no keys, no orders. Triggered by editing kokoah/PAPER:
-#   line 1: coins   line 2: hours per job, comma-separated   line 3: variants (see VARIANTS in paper.py)   line 4: tag
+#   line 1: coins (HIP-3 markets as dex:COIN, e.g. xyz:SP500)   line 2: hours per job, comma-separated
+#   line 3: maker variants (see VARIANTS in paper.py)   line 4: tag   line 5: taker round-trip sizes in USD (optional)
 # Results go to the kokoah-paper-data branch: live_<tag>_<h>h.json every 10 minutes, latest_<tag>_<h>h.json at the end.
 name: kokoah-paper
 
@@ -52,13 +53,14 @@ jobs:
           coins="$(sed -n 1p kokoah/PAPER | tr -d ' ')"
           variants="$(sed -n 3p kokoah/PAPER | tr -d ' ')"
           tag="$(sed -n 4p kokoah/PAPER | tr -d ' ')"
+          takers="$(sed -n 5p kokoah/PAPER | tr -d ' ')"
           [ -n "$variants" ] || variants="base,nopause,skew2"
           [ -n "$tag" ] || tag="t"
           h="${{ matrix.hours }}"
           out="paper_${tag}_${h}h.json"
           echo "OUT=$out" >> "$GITHUB_ENV"
           echo "DEST=${tag}_${h}h" >> "$GITHUB_ENV"
-          python -m kokoah.paper --coins "$coins" --hours "$h" --variants "$variants" \
+          python -m kokoah.paper --coins "$coins" --hours "$h" --variants "$variants" --taker-notionals "$takers" \
             --max-actions-per-min 120 --save-every 300 --out "$out" &
           pid=$!
           while kill -0 "$pid" 2>/dev/null; do

@@ -4,7 +4,7 @@ import types
 import unittest
 
 from kokoah import live
-from kokoah.paper import PaperCoin
+from kokoah.paper import PaperCoin, TakerProbe, hl_fees, vwap_take
 from kokoah.strategy import (HL_MAKER_FEE, KOKOAH_BUILDER, KOKOAH_FEE, Book, Config, ToxicGuard, book_imbalance,
                              desired_quotes, price_tick, round_px, round_sz)
 
@@ -160,6 +160,28 @@ class PaperTests(unittest.TestCase):
         self.assertAlmostEqual(e.fees, notional * (HL_MAKER_FEE + KOKOAH_FEE))
         self.assertAlmostEqual(e.volume, notional)
         self.assertAlmostEqual(e.cash, 100.0 - notional - e.fees)
+
+
+class TakerProbeTests(unittest.TestCase):
+    def test_vwap_and_round_trip_cost(self):
+        self.assertAlmostEqual(vwap_take([(100.0, 5.0), (101.0, 5.0)], 500.0), 100.0)
+        px = vwap_take([(100.0, 5.0), (101.0, 5.0)], 1005.0)   # 500 at 100 and 505 at 101
+        self.assertAlmostEqual(px, 1005.0 / (5.0 + 5.0))
+        self.assertIsNone(vwap_take([(100.0, 1.0)], 500.0))
+        p = TakerProbe("xyz:SP500", 300.0, hold_s=0.3, every_s=10.0)
+        b = Book(7000.0, 7000.7, 1.0, 1.0, 0.0, [(7000.0, 1.0)], [(7000.7, 1.0)])   # spread 1 bp
+        p.on_book(b, 1.0)          # buy 300 at the ask
+        p.on_book(b, 1.4)          # sell back at the bid: lose the spread over two legs -> 0.5 bp of volume
+        r = p.result()
+        self.assertEqual(r["round_trips"], 1)
+        self.assertAlmostEqual(r["cost_ex_fees_bps"], 0.7 / 7000.0 / 2 * 1e4, places=3)
+        self.assertAlmostEqual(r["fees_bps"], 4.5 + 0.9, places=6)
+
+    def test_hip3_fees(self):
+        self.assertEqual(hl_fees("BTC"), (0.00015, 0.00045))
+        self.assertEqual(hl_fees("xyz:SP500"), (0.00003, 0.00009))
+        e = PaperCoin("xyz:SP500", Config(), 100.0, 3)
+        self.assertAlmostEqual(e.maker_fee, 0.00003)
 
 
 class FakeInfo:
