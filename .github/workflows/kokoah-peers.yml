@@ -1,0 +1,30 @@
+# Public Hyperliquid data for the busiest Kokoah miners. Triggered by editing kokoah/PEERS.
+name: kokoah-peers
+on:
+  push:
+    branches: [main]
+    paths: [kokoah/PEERS]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: kokoah
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python kokoah/peers_fetch.py
+      - name: Save on the kokoah-paper-data branch
+        if: always()
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          stamp="$(date -u +%Y-%m-%d-%H%M)"
+          tar czf "/tmp/peers-$stamp.tgz" peers
+          bash kokoah/ci_save.sh "/tmp/peers-$stamp.tgz" "peers/latest.tgz" "peers-$stamp.tgz"
