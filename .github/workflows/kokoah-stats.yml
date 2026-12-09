@@ -21,6 +21,8 @@ jobs:
           python-version: "3.12"
       - run: pip install -q bittensor==11.3.8
       - run: python kokoah/stats_fetch.py
+      - run: python kokoah/subnet_scan.py
+        continue-on-error: true
       - name: Save on the kokoah-paper-data branch
         if: always()
         env:

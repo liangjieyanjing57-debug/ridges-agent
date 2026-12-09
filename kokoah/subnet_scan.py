@@ -1,0 +1,91 @@
+"""Scan every Bittensor subnet: what miners earn, how many share it, and what entry costs (registration burn, collateral).
+Run in CI after stats_fetch.py (no keys). Writes stats/subnet_scan.json and prints one line per subnet."""
+import asyncio
+import json
+import statistics
+
+BLOCKS_PER_DAY = 7200
+
+
+def f(x):
+    try:
+        return float(getattr(x, "tao", x) or 0)
+    except Exception:
+        try:
+            return float(str(x))
+        except Exception:
+            return 0.0
+
+
+def tao_usd():
+    try:
+        return float(json.load(open("stats/coingecko.json"))["bittensor"]["usd"])
+    except Exception:
+        return None
+
+
+async def one(c, sem, n, px, usd, block):
+    async with sem:
+        try:
+            mg = await c.read("metagraph", netuid=n)
+        except Exception as e:
+            return {"netuid": n, "err": repr(e)[:120]}
+    g = mg.get
+    em = [f(x) / 1e9 for x in (g("emission") or [])]          # alpha per tempo (rao -> alpha)
+    inc = [f(x) for x in (g("incentives") or [])]
+    reg = [int(f(x)) for x in (g("block_at_registration") or [])]
+    tempo = int(f(g("tempo") or 360)) or 360
+    ip = int(f(g("immunity_period") or 0))
+    nu = len(em)
+    miners = [em[i] for i in range(nu) if i < len(inc) and inc[i] > 0]
+    per_day = BLOCKS_PER_DAY / (tempo + 1)
+    a_usd = px * usd if (px is not None and usd) else None
+    to_usd = (lambda a: round(a * per_day * a_usd, 2)) if a_usd else (lambda a: None)
+    imm = [block - reg[i] < ip for i in range(nu)] if len(reg) == nu else [False] * nu
+    out = {
+        "netuid": n, "name": str(g("name") or "")[:30], "symbol": str(g("symbol") or "")[:6],
+        "alpha_tao": px, "tempo": tempo, "num_uids": nu, "max_uids": str(g("max_uids")),
+        "miners_paid": len(miners),
+        "miner_usd_day": to_usd(sum(miners)),
+        "top_miner_usd_day": to_usd(max(miners)) if miners else 0,
+        "median_paid_miner_usd_day": to_usd(statistics.median(miners)) if miners else 0,
+        "zero_nonimmune": sum(1 for i in range(nu) if em[i] == 0 and not imm[i]),
+        "burn_tao": f(g("burn")) / 1e9 if f(g("burn")) > 1000 else f(g("burn")),
+        "registration_allowed": str(g("registration_allowed")),
+        "pool_tao_in": f(g("tao_in")) / 1e9 if g("tao_in") is not None else None,
+    }
+    for k in ("collateral_min", "collateral_locked", "collateral_earned"):
+        v = g(k)
+        if v is not None:
+            vals = v if isinstance(v, (list, tuple)) else [v]
+            out[k] = round(sum(f(x) for x in vals) / 1e9, 4) if isinstance(v, (list, tuple)) else round(f(v) / 1e9, 4)
+    return out
+
+
+async def main():
+    import bittensor as bt
+    usd = tao_usd()
+    async with bt.Client("finney") as c:
+        block = await c.block()
+        prices = await c.read("alpha_prices")
+        nets = sorted(int(k) for k in prices.keys())
+        sem = asyncio.Semaphore(8)
+        rows = await asyncio.gather(*[one(c, sem, n, f(prices.get(n)), usd, block) for n in nets if n != 0])
+        ok = [r for r in rows if "err" not in r]
+        ok.sort(key=lambda r: -(r.get("median_paid_miner_usd_day") or 0))
+        for r in ok[:40]:  # collateral settings for the most lucrative ones
+            try:
+                hp = await c.read("subnet_hyperparameters", netuid=r["netuid"])
+                hp = hp if isinstance(hp, dict) else getattr(hp, "__dict__", {})
+                for k in ("collateral_lock_share", "collateral_drain_ratio", "min_burn", "max_burn", "immunity_period"):
+                    if k in hp:
+                        r["hp_" + k] = str(hp[k])
+            except Exception as e:
+                r["hp_err"] = repr(e)[:100]
+    json.dump({"block": block, "tao_usd": usd, "rows": rows}, open("stats/subnet_scan.json", "w"), default=str)
+    for r in ok:
+        print("SN", json.dumps(r, default=str))
+    print("SCAN done", len(ok), "ok of", len(rows))
+
+
+asyncio.run(main())
