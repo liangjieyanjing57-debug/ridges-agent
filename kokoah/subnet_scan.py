@@ -37,7 +37,12 @@ async def one(c, sem, n, px, usd, block):
     tempo = int(f(g("tempo") or 360)) or 360
     ip = int(f(g("immunity_period") or 0))
     nu = len(em)
-    miners = [em[i] for i in range(nu) if i < len(inc) and inc[i] > 0]
+    hks = [str(h) for h in (g("hotkeys") or [])]
+    owner = str(g("owner_hotkey") or "")
+    paid = [i for i in range(nu) if i < len(inc) and inc[i] > 0]
+    owner_paid = [i for i in paid if i < len(hks) and hks[i] == owner]
+    paid = [i for i in paid if i not in owner_paid]
+    miners = [em[i] for i in paid]
     per_day = BLOCKS_PER_DAY / (tempo + 1)
     a_usd = px * usd if (px is not None and usd) else None
     to_usd = (lambda a: round(a * per_day * a_usd, 2)) if a_usd else (lambda a: None)
@@ -49,6 +54,8 @@ async def one(c, sem, n, px, usd, block):
         "miner_usd_day": to_usd(sum(miners)),
         "top_miner_usd_day": to_usd(max(miners)) if miners else 0,
         "median_paid_miner_usd_day": to_usd(statistics.median(miners)) if miners else 0,
+        "owner_burn_usd_day": to_usd(sum(em[i] for i in owner_paid)) if owner_paid else 0,
+        "miners_usd_list": sorted([to_usd(em[i]) for i in paid], reverse=True)[:12],
         "zero_nonimmune": sum(1 for i in range(nu) if em[i] == 0 and not imm[i]),
         "burn_tao": f(g("burn")) / 1e9 if f(g("burn")) > 1000 else f(g("burn")),
         "registration_allowed": str(g("registration_allowed")),
