@@ -92,7 +92,7 @@ async def chain():
             hks = [str(h) for h in (mg.get("hotkeys") or [])]
             if hk in hks:
                 i = hks.index(hk)
-                for k in ("emission", "incentives", "block_at_registration", "tempo", "last_update"):
+                for k in ("emission", "incentives", "block_at_registration", "tempo", "last_update", "alpha_stake", "total_stake", "tao_stake"):
                     v = mg.get(k)
                     out["sn11_" + k] = str(v[i]) if isinstance(v, (list, tuple)) and len(v) > i else str(v)
                 out["sn11_uid"] = i
