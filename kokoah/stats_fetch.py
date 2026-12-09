@@ -118,6 +118,10 @@ async def chain():
                       "burn": str(mg.get("burn")), "top_em": sorted(em, reverse=True)[:16]}
                 if ps and me_i is not None and len(ps) == n:
                     pr["nonimmune_ps_below_me"] = sum(1 for j in range(n) if j != me_i and not imm[j] and ps[j] < ps[me_i])
+                for k in ("alpha_in", "alpha_out", "tao_in", "moving_price", "subnet_volume", "alpha_in_emission", "subnet_emission"):
+                    if k in mg:
+                        v = mg.get(k)
+                        pr["pool_" + k] = str(v)[:80]
                 print("PR", json.dumps(pr, default=str))
                 out["sn11_prune"] = pr
             except Exception as e:
