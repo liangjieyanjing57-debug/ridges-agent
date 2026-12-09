@@ -98,6 +98,30 @@ async def chain():
                 out["sn11_uid"] = i
                 em = mg.get("emission") or []
                 out["sn11_total_emission"] = str(sum(float(getattr(x, "tao", x) or 0) for x in em))
+            try:  # deregistration risk: who would be pruned before us
+                def f(x):
+                    try: return float(getattr(x, "tao", x) or 0)
+                    except Exception: return 0.0
+                em = [f(x) for x in (mg.get("emission") or [])]
+                reg = [int(f(x)) for x in (mg.get("block_at_registration") or [])]
+                ps = [f(x) for x in (mg.get("pruning_score") or [])]
+                ip = int(f(mg.get("immunity_period") or 10800))
+                n = len(em); me_i = hks.index(hk) if hk in hks else None
+                imm = [block - reg[j] < ip for j in range(n)] if len(reg) == n else [False] * n
+                me_e = em[me_i] if me_i is not None else None
+                pr = {"num_uids": n, "max_uids": str(mg.get("max_uids")), "immune": sum(imm),
+                      "zero_emission": sum(1 for e in em if e == 0),
+                      "zero_emission_nonimmune": sum(1 for j in range(n) if em[j] == 0 and not imm[j]),
+                      "nonimmune_below_me": sum(1 for j in range(n) if j != me_i and not imm[j] and em[j] < (me_e or 0)),
+                      "nonimmune_total": sum(1 for j in range(n) if not imm[j]),
+                      "my_emission": me_e, "my_rank_desc": (sorted(em, reverse=True).index(me_e) + 1) if me_e is not None else None,
+                      "burn": str(mg.get("burn")), "top_em": sorted(em, reverse=True)[:16]}
+                if ps and me_i is not None and len(ps) == n:
+                    pr["nonimmune_ps_below_me"] = sum(1 for j in range(n) if j != me_i and not imm[j] and ps[j] < ps[me_i])
+                print("PR", json.dumps(pr, default=str))
+                out["sn11_prune"] = pr
+            except Exception as e:
+                print("PR err", repr(e)[:200])
             out["mg_keys"] = sorted(list(mg.keys()))[:80] if isinstance(mg, dict) else str(type(mg))
             for k in ("immunity_period", "max_uids", "registration_allowed"):
                 if isinstance(mg, dict) and k in mg:
