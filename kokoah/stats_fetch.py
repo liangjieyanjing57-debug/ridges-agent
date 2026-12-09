@@ -57,8 +57,19 @@ async def chain():
                 out["sn11_uid"] = i
                 em = mg.get("emission") or []
                 out["sn11_total_emission"] = str(sum(float(getattr(x, "tao", x) or 0) for x in em))
+            out["mg_keys"] = sorted(list(mg.keys()))[:80] if isinstance(mg, dict) else str(type(mg))
+            for k in ("immunity_period", "max_uids", "registration_allowed"):
+                if isinstance(mg, dict) and k in mg:
+                    out["sn11_" + k] = str(mg[k])
         except Exception as e:
             out["sn11_err"] = repr(e)[:300]
+        for name in ("subnet_hyperparameters", "hyperparameters", "immunity_period"):
+            try:
+                hp = await c.read(name, netuid=11)
+                out["hp_" + name] = str(hp)[:1500]
+                break
+            except Exception as e:
+                out["hp_err_" + name] = repr(e)[:150]
         return out
 
 
