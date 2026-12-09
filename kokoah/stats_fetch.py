@@ -27,6 +27,47 @@ for p in ["/subnet", "/subnet/leaderboard", "/subnet/stats", "/subnet/history", 
     get(base + p, "kokoah" + p.replace("/", "_") + ".json")
 get("https://api.coingecko.com/api/v3/simple/price?ids=bittensor,hyperliquid&vs_currencies=usd,jpy", "coingecko.json")
 get("https://provider.trajrl.com/onboard/trajrl_provider.py", "trajrl_provider.py.txt")  # SN11 onboarding script, read only
+
+
+def sn11_tempos(n=30, me="5GguVFuW4rzGEEyzpGELE6MTu1TcJgZDV7RWE4b4iJHz64Em"):
+    """Public per-tempo SN11 settlement statements: price, pool, recycle, total and our verified unit-hours."""
+    api = "https://provider.trajrl.com/api/subnet/v1/tempo/"
+    rows = []
+    def one(path):
+        req = urllib.request.Request(api + path, headers={"Accept": "application/json", "User-Agent": "sn11-public-statement-reader"})
+        with urllib.request.urlopen(req, timeout=30) as r:
+            env = json.loads(r.read().decode())
+        res = json.loads(env["result_json"])
+        tot = mine = 0
+        alloc_me = 0
+        nhk = 0
+        for acc in res.get("accounts", []):
+            for h in acc.get("hotkeys", []):
+                muh = sum(int(x.get("muh", 0)) for x in h.get("supply", []))
+                tot += muh
+                nhk += 1
+                if h.get("hotkey") == me:
+                    mine += muh
+                    alloc_me += int(h.get("alloc_uusd", 0))
+        return {"tempo": res["tempo"], "window": res.get("window"), "prices": res.get("prices"),
+                "emission": res.get("emission"), "recycle_uusd": res.get("recycle", {}).get("alloc_uusd"),
+                "total_muh": tot, "hotkeys": nhk, "my_muh": mine, "my_alloc_uusd": alloc_me}
+    try:
+        first = one("latest")
+        rows.append(first)
+        for t in range(first["tempo"] - 1, first["tempo"] - n, -1):
+            try:
+                rows.append(one(str(t)))
+            except Exception as e:
+                rows.append({"tempo": t, "err": repr(e)[:120]})
+    except Exception as e:
+        rows.append({"err": repr(e)[:300]})
+    json.dump(rows, open("stats/sn11_tempos.json", "w"))
+    for r in rows[:30]:
+        print("T", json.dumps(r)[:600])
+
+
+sn11_tempos()
 get("https://api.hyperliquid.xyz/info", "hl_meta_ctxs.json", {"type": "metaAndAssetCtxs"})
 
 
