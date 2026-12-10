@@ -116,6 +116,14 @@ async def chain():
                       "nonimmune_total": sum(1 for j in range(n) if not imm[j]),
                       "my_emission": me_e, "my_rank_desc": (sorted(em, reverse=True).index(me_e) + 1) if me_e is not None else None,
                       "burn": str(mg.get("burn")), "top_em": sorted(em, reverse=True)[:16]}
+                if len(reg) == n:
+                    zage = sorted((block - reg[j]) / 7200 for j in range(n) if em[j] == 0)
+                    pr["zero_age_days"] = {"min": round(zage[0], 1) if zage else None,
+                        "median": round(zage[len(zage)//2], 1) if zage else None,
+                        "max": round(zage[-1], 1) if zage else None,
+                        "lt7d": sum(1 for a in zage if a < 7), "lt30d": sum(1 for a in zage if a < 30)}
+                    pr["paid_age_days"] = sorted(round((block - reg[j]) / 7200, 1) for j in range(n) if em[j] > 0)
+                    pr["net_registered_days"] = round((block - int(f(mg.get("network_registered_at") or block))) / 7200, 1)
                 if ps and me_i is not None and len(ps) == n:
                     pr["nonimmune_ps_below_me"] = sum(1 for j in range(n) if j != me_i and not imm[j] and ps[j] < ps[me_i])
                 for k in ("alpha_in", "alpha_out", "tao_in", "moving_price", "subnet_volume", "alpha_in_emission", "subnet_emission"):
