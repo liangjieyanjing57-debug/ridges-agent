@@ -61,6 +61,34 @@ async def one(c, sem, n, px, usd, block):
         "registration_allowed": str(g("registration_allowed")),
         "pool_tao_in": f(g("tao_in")) / 1e9 if g("tao_in") is not None else None,
     }
+    # --- extra detail: who is paid, how old, how concentrated, what the subnet says it does
+    cks = [str(x) for x in (g("coldkeys") or [])]
+    age = [round((block - reg[i]) / 7200, 2) if len(reg) == nu else None for i in range(nu)]
+    paid_detail = sorted([(to_usd(em[i]), age[i], (cks[i][:6] if i < len(cks) else "")) for i in paid],
+                         key=lambda t: -(t[0] or 0))
+    out["paid_detail"] = paid_detail[:260]
+    vals = sorted([t[0] or 0 for t in paid_detail])
+    if vals:
+        out["p25"] = vals[len(vals) // 4]
+        out["p75"] = vals[(3 * len(vals)) // 4]
+    by_ck = {}
+    for v, a, ck in paid_detail:
+        d = by_ck.setdefault(ck, [0, 0.0]); d[0] += 1; d[1] += (v or 0)
+    tot = sum(d[1] for d in by_ck.values()) or 1
+    top = sorted(by_ck.items(), key=lambda kv: -kv[1][1])[:5]
+    out["paid_coldkeys"] = len(by_ck)
+    out["top_coldkeys"] = [(ck, d[0], round(d[1], 1), round(d[1] / tot, 3)) for ck, d in top]
+    out["immune_now"] = sum(imm)
+    out["immunity_days"] = round(ip / 7200, 2)
+    new = [t[0] or 0 for t in paid_detail if t[1] is not None and t[1] < 3]
+    out["new_paid_lt3d"] = (len(new), round(statistics.median(new), 2) if new else 0)
+    out["burn_usd"] = round(out["burn_tao"] * usd, 2) if usd else None
+    try:
+        idn = g("identity")
+        idn = idn if isinstance(idn, dict) else getattr(idn, "__dict__", {}) or {}
+        out["id"] = {k: str(idn.get(k))[:220] for k in ("subnet_name", "github_repo", "subnet_url", "description", "additional") if idn.get(k)}
+    except Exception as e:
+        out["id_err"] = repr(e)[:80]
     for k in ("collateral_min", "collateral_locked", "collateral_earned"):
         v = g(k)
         if v is not None:
@@ -91,7 +119,7 @@ async def main():
                 r["hp_err"] = repr(e)[:100]
     json.dump({"block": block, "tao_usd": usd, "rows": rows}, open("stats/subnet_scan.json", "w"), default=str)
     for r in ok:
-        print("SN", json.dumps(r, default=str))
+        print("SN", json.dumps({k: v for k, v in r.items() if k != "paid_detail"}, default=str))
     print("SCAN done", len(ok), "ok of", len(rows))
 
 
