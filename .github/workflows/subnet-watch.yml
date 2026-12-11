@@ -1,0 +1,57 @@
+# Daily early-entry watch over all Bittensor subnets (read-only chain reads, no keys).
+# Compares today's scan with the previous one and opens a GitHub issue when an opening is flagged.
+name: subnet-watch
+on:
+  schedule:
+    - cron: "17 0 * * *"   # 09:17 JST every day
+  workflow_dispatch:
+permissions:
+  contents: write
+  issues: write
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: kokoah
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q bittensor==11.3.8
+      - name: TAO price
+        run: |
+          mkdir -p stats
+          curl -sf "https://api.coingecko.com/api/v3/simple/price?ids=bittensor,hyperliquid&vs_currencies=usd,jpy" -o stats/coingecko.json || echo '{}' > stats/coingecko.json
+      - run: python kokoah/subnet_scan.py > /dev/null
+      - name: Previous scan
+        run: |
+          git init -q prevrepo && cd prevrepo
+          git remote add origin "https://x-access-token:${{ github.token }}@github.com/${GITHUB_REPOSITORY}"
+          if git fetch -q origin kokoah-paper-data 2>/dev/null; then
+            git show FETCH_HEAD:watch/subnet_scan_latest.json > ../prev.json 2>/dev/null \
+              || (git show FETCH_HEAD:stats/latest.tgz > ../l.tgz && tar xzf ../l.tgz -C .. stats/subnet_scan.json --transform 's#stats/subnet_scan.json#prev.json#') || true
+          fi
+      - name: Compare
+        id: cmp
+        run: |
+          python kokoah/subnet_watch.py prev.json | tee watch.log
+          echo "alerts=$(grep -oP 'ALERTS=\K\d+' watch.log)" >> "$GITHUB_OUTPUT"
+      - name: Save
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          d="$(date -u +%Y-%m-%d)"
+          bash kokoah/ci_save.sh stats/subnet_scan.json watch/subnet_scan_latest.json
+          bash kokoah/ci_save.sh stats/subnet_scan.json "watch/scan-$d.json"
+          bash kokoah/ci_save.sh stats/subnet_watch.md "watch/report-$d.md"
+      - name: Notify
+        if: steps.cmp.outputs.alerts != '0'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh issue create --repo "$GITHUB_REPOSITORY" \
+            --title "サブネット早期参入ウォッチ $(date -u +%Y-%m-%d)：合図 ${{ steps.cmp.outputs.alerts }}件" \
+            --body-file stats/subnet_watch.md
