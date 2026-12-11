@@ -59,6 +59,7 @@ async def one(c, sem, n, px, usd, block):
         "zero_nonimmune": sum(1 for i in range(nu) if em[i] == 0 and not imm[i]),
         "burn_tao": f(g("burn")) / 1e9 if f(g("burn")) > 1000 else f(g("burn")),
         "registration_allowed": str(g("registration_allowed")),
+        "net_reg_days": round((block - int(f(g("network_registered_at") or block))) / 7200, 1),
         "pool_tao_in": f(g("tao_in")) / 1e9 if g("tao_in") is not None else None,
     }
     # --- extra detail: who is paid, how old, how concentrated, what the subnet says it does
