@@ -6,7 +6,7 @@ import json
 import os
 import time
 
-NETS = [int(x) for x in os.environ.get("UID_WATCH_NETS", "101,33,79,5,24,22,32,28").split(",")]
+NETS = [int(x) for x in os.environ.get("UID_WATCH_NETS", "101,33,79,5,24,22,32,28,7").split(",")]
 FULL_HK = {28}  # SN28: full hotkey so its public per-miner served-value record can be matched
 
 
