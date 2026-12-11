@@ -14,6 +14,7 @@ import json
 import os
 import statistics as S
 import subprocess
+import sys
 import tarfile
 
 BR = "origin/kokoah-paper-data"
@@ -152,15 +153,20 @@ def main():
     # ---------- early-entry openings ----------
     reports = sorted(p for p in sh("git", "ls-tree", "-r", "--name-only", BR, "watch/").decode().split() if p.startswith("watch/report-"))
     opens = []
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from target import newcomer_signal, uids_needed
     for x in R.values():
         cnt, med = (x.get("new_paid_lt3d") or [0, 0])[:2]
         pool = x.get("pool_tao_in") or 0
         if x["netuid"] in (11, 33):
             continue
-        if cnt >= 3 and (med or 0) >= 50 and pool >= 500:
+        if newcomer_signal(x):  # thin pools are kept and marked, not dropped
+            need, need_burn, basis = uids_needed(x, jpy)
             opens.append({"netuid": x["netuid"], "name": x.get("name"), "newcomers": cnt, "newcomer_usd_day": med, "paid": x.get("miners_paid"),
-                          "burn_usd": x.get("burn_usd"), "pool_tao": round(pool), "desc": ((x.get("id") or {}).get("description") or "")[:80]})
-    opens.sort(key=lambda o: -(o["newcomer_usd_day"] or 0))
+                          "uids_for_20k_jpy": need, "burn_for_20k_usd": need_burn, "burn_usd": x.get("burn_usd"),
+                          "pool_tao": round(pool), "thin_pool": pool < 500,
+                          "desc": ((x.get("id") or {}).get("description") or "")[:80]})
+    opens.sort(key=lambda o: (o["uids_for_20k_jpy"] or 10 ** 9))
     out["openings"] = opens[:8]
     out["latest_watch_report"] = reports[-1] if reports else None
     json.dump(out, open("monitor_out.json", "w"), ensure_ascii=False, indent=1, default=str)
@@ -179,7 +185,7 @@ def main():
     for r in rows[-8:]:
         print(f"  {r['tempo']} {r['providers']} {r['units']} {r['others_units']} {r['my_pct']} {r['net_jpy_day']}")
     print(f"SN33: {json.dumps(sn33, ensure_ascii=False, default=str)}")
-    print(f"openings (newcomers>=3 earning >=$50/day, pool>=500 TAO): {json.dumps(out['openings'], ensure_ascii=False)}")
+    print(f"openings (newcomers>=3 paid, median>=$8/day; sorted by UIDs needed for ¥20,000/day gross; thin pools marked): {json.dumps(out['openings'], ensure_ascii=False)}")
     print(f"latest daily watch report: {out['latest_watch_report']}")
 
 
