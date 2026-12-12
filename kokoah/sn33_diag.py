@@ -62,6 +62,19 @@ async def main():
                              "commit_len": len(str((r or {}).get("commitment") or "")),
                              "ck": cks[i][:6]})
         out["recent"] = sorted(rows, key=lambda r: r["age_h"])
+        try:
+            w = await c.read("weights", netuid=33)
+            want = {r["uid"] for r in rows}
+            out["weights_for_recent"] = {str(v): {str(u): round(x, 6) for u, x in row.items() if u in want}
+                                         for v, row in w.items() if v in set(vals)}
+            out["weights_row_sizes"] = {str(v): len(row) for v, row in w.items() if v in set(vals)}
+            try:
+                tl = await c.read("timelocked_weight_commits", netuid=33)
+                out["timelocked_commits"] = str(tl)[:1500]
+            except Exception as e:
+                out["tl_err"] = repr(e)[:200]
+        except Exception as e:
+            out["weights_err"] = repr(e)[:300]
         # how many of ALL slots serve the dummy endpoint and how many have commitments
         dummy = 0
         for a in axons:
