@@ -23,6 +23,8 @@ jobs:
       - run: python kokoah/stats_fetch.py
       - run: python kokoah/wallet_check.py
         continue-on-error: true
+      - run: python kokoah/sn33_diag.py
+        continue-on-error: true
       - run: python kokoah/subnet_scan.py
         continue-on-error: true
       - run: python kokoah/uid_watch.py
