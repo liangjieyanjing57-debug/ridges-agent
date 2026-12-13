@@ -10,8 +10,10 @@ import os
 import time
 
 BLOCKS_PER_DAY = 7200
-OFFSETS = [0, 3, 7, 10, 14, 21, 28, 35, 42, 56, 70, 84]
-OUT = "stats/launch_history.jsonl"
+OFFSETS = [int(x) for x in os.environ.get("HIST_OFFSETS", "0,3,7,10,14,21,28,35,42,56,70,84").split(",")]
+ONLY = {int(x) for x in os.environ.get("HIST_NETUIDS", "").split(",") if x.strip()}
+CONC = int(os.environ.get("HIST_CONC", "6"))
+OUT = os.environ.get("HIST_OUT", "stats/launch_history.jsonl")
 
 
 def f(x):
@@ -38,8 +40,8 @@ async def one(snap, sem, n, px, usd, block, t):
                 mg = await asyncio.wait_for(snap.read("metagraph", netuid=n), 120)
                 break
             except Exception as e:
-                err = repr(e)[:100]
-                await asyncio.sleep(3 + 5 * attempt)
+                err = repr(e)[:300]
+                await asyncio.sleep((60 if "rate limit" in err else 3) + 5 * attempt)
         else:
             return {"t": t, "netuid": n, "err": err}
     g = mg.get
@@ -86,11 +88,16 @@ async def main():
         head = await c.block()
         for t in OFFSETS:
             block = head - t * BLOCKS_PER_DAY
-            try:
-                snap = await c.at(block)
-                prices = await asyncio.wait_for(snap.read("alpha_prices"), 120)
-            except Exception as e:
-                print("HIST point failed", t, repr(e)[:150], flush=True)
+            prices = None
+            for attempt in range(6):
+                try:
+                    snap = await c.at(block)
+                    prices = await asyncio.wait_for(snap.read("alpha_prices"), 120)
+                    break
+                except Exception as e:
+                    print("HIST point retry", t, attempt, repr(e)[:400], flush=True)
+                    await asyncio.sleep(90)
+            if prices is None:
                 continue
             usd = None
             try:
@@ -100,8 +107,8 @@ async def main():
                 print("HIST no oracle at", t, repr(e)[:80], flush=True)
             usd_src = "oracle" if usd else "now"
             usd = usd or fb
-            nets = sorted(int(k) for k in prices.keys() if int(k) != 0)
-            sem = asyncio.Semaphore(6)
+            nets = sorted(int(k) for k in prices.keys() if int(k) != 0 and (not ONLY or int(k) in ONLY))
+            sem = asyncio.Semaphore(CONC)
             rows = await asyncio.gather(*[one(snap, sem, n, f(prices.get(n)), usd, block, t) for n in nets])
             ok = 0
             for r in rows:
