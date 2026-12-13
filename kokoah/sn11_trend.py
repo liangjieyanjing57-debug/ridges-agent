@@ -33,6 +33,38 @@ def walk(o, found):
 
 
 def summarize(doc):
+    st = doc
+    if isinstance(doc.get("result_json"), str):
+        try:
+            st = json.loads(doc["result_json"])
+        except Exception:
+            st = doc
+    return summarize_result(st, doc)
+
+
+def summarize_result(st, doc):
+    out = {"tempo": st.get("tempo"), "rule": st.get("rule_version"), "end_ts": (st.get("window") or {}).get("end_ts")}
+    em = st.get("emission") or {}
+    out["value_uusd"] = em.get("value_uusd"); out["alpha_price_uusd"] = em.get("alpha_price_uusd")
+    pr = st.get("prices") or []
+    out["price_uusd"] = pr[0].get("price_uusd") if pr else None
+    tot = 0; provs = 0; our_muh = None; our_alloc = None; per = []
+    for a in st.get("accounts") or []:
+        for h in a.get("hotkeys") or []:
+            muh = sum(int(x.get("muh") or 0) for x in h.get("supply") or [])
+            tot += muh
+            if muh > 0:
+                provs += 1
+                per.append(muh)
+            if str(h.get("hotkey", "")).startswith(OURS):
+                our_muh = muh; our_alloc = h.get("alloc_uusd")
+    out["total_muh"] = tot; out["providers"] = provs; out["our_muh"] = our_muh; out["our_pay_uusd"] = our_alloc
+    out["recycle_uusd"] = (st.get("recycle") or {}).get("alloc_uusd")
+    out["top_muh"] = sorted(per, reverse=True)[:5]
+    return out
+
+
+def _old_summarize(doc):
     st = doc.get("statement") if isinstance(doc.get("statement"), dict) else doc
     txt = json.dumps(st)
     out = {"tempo": st.get("tempo") or doc.get("tempo")}

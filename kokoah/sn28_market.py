@@ -27,7 +27,18 @@ def main():
         import subprocess  # noqa: F401
     except Exception:
         pass
-    start = int(os.environ.get("SN28_EPOCH_GUESS", "26915"))
+    start = int(os.environ.get("SN28_EPOCH_GUESS", "0"))
+    if not start:
+        ern = get("https://registry.saygm.com/miners/5HTXLZzzSVzuhm5FShKt5X8XZhPJQsRvEgCnwxBAhMmQJrLs/earnings?limit=3")
+        try:
+            start = int(ern["epochs"][0]["epoch_id"]) + 1
+        except Exception:
+            start = 26915
+        print("SN28MKT latest earnings epoch guess", start - 1, json.dumps(ern)[:300])
+    for pref in ("v1", "mainnet", ""):
+        probe = f"https://s3.gra.io.cloud.ovh.net/gm-mainnet/{pref + '/' if pref else ''}finalized/epoch={start - 1}/epoch_summary.json"
+        t = get(probe)
+        print("SN28MKT probe", probe, json.dumps(t)[:200])
     epochs = []
     for e in range(start, start - 60, -1):
         s = get(f"{BASE}/epoch={e}/epoch_summary.json")
