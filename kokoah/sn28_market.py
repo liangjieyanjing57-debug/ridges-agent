@@ -64,6 +64,7 @@ def main():
     per_prod = collections.defaultdict(lambda: {"earn": 0, "sur": 0, "req": 0, "miners": set(), "rows": 0})
     per_miner = collections.defaultdict(lambda: {"earn": 0, "req": 0})
     sample_keys = None
+    disc = {}
     for e, s in epochs:
         txt = get(f"{BASE}/epoch={e}/aggregated.jsonl", as_json=False)
         rows = []
@@ -78,8 +79,14 @@ def main():
         if rows and sample_keys is None:
             sample_keys = rows[0]
         for r in rows:
-            prov = r.get("provider") or r.get("product_provider")
-            model = r.get("model") or r.get("product_model")
+            pr = r.get("product") or {}
+            prov = pr.get("provider") or r.get("provider")
+            model = pr.get("model") or r.get("model")
+            tot = r.get("totals") or {}
+            kk = f"{prov}/{model}"
+            dd = disc.setdefault(kk, [])
+            dd.append((int(r.get("miner_discount_bp") or 0), int(r.get("earnings_ndollars") or 0), int(tot.get("input_tokens") or 0),
+                       int(tot.get("output_tokens") or 0), int(tot.get("cache_read_tokens") or 0)))
             k = f"{prov}/{model}"
             earn = int(r.get("earnings_ndollars") or 0)
             sur = int(r.get("surcharge_ndollars") or 0)
@@ -98,6 +105,26 @@ def main():
                                 "req_per_epoch": round(v["req"] / n, 1)} for m, v in per_miner.items()),
                               key=lambda r: -r["earn_usd_per_epoch"])
     out["sample_row"] = sample_keys
+    dsum = []
+    for k, lst in disc.items():
+        e = sum(x[1] for x in lst)
+        if not e:
+            continue
+        # earnings-weighted discount quantiles
+        lst2 = sorted(lst, key=lambda x: x[0])
+        acc = 0; q = {}
+        for bp, earn, *_ in lst2:
+            acc += earn
+            for qq in (0.1, 0.5, 0.9):
+                if qq not in q and acc >= qq * e:
+                    q[qq] = bp
+        dsum.append({"product": k, "earn_usd_per_epoch": round(e / 1e9 / n, 3), "rows": len(lst),
+                     "disc_p10": q.get(0.1), "disc_p50": q.get(0.5), "disc_p90": q.get(0.9),
+                     "in_tok": sum(x[2] for x in lst) // n, "out_tok": sum(x[3] for x in lst) // n, "cache_tok": sum(x[4] for x in lst) // n})
+    dsum.sort(key=lambda r: -r["earn_usd_per_epoch"])
+    out["discounts"] = dsum
+    for r in dsum[:40]:
+        print("SN28MKT disc", json.dumps(r))
     os.makedirs("stats", exist_ok=True)
     with open("stats/sn28_market.json", "w") as fh:
         json.dump(out, fh, default=str)
