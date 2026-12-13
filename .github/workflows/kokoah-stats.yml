@@ -33,6 +33,8 @@ jobs:
         continue-on-error: true
       - run: python kokoah/gpu_market.py
         continue-on-error: true
+      - run: python kokoah/sn28_econ.py
+        continue-on-error: true
       - name: Save on the kokoah-paper-data branch
         if: always()
         env:
