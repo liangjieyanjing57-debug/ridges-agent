@@ -7,7 +7,7 @@ import json
 import os
 import urllib.request
 
-BASE = "https://s3.gra.io.cloud.ovh.net/gm-mainnet/v1/finalized"
+BASE = "https://gm-mainnet.s3.gra.io.cloud.ovh.net/v1/finalized"
 
 
 def get(url, as_json=True):
@@ -35,10 +35,22 @@ def main():
         except Exception:
             start = 26915
         print("SN28MKT latest earnings epoch guess", start - 1, json.dumps(ern)[:300])
-    for pref in ("v1", "mainnet", ""):
-        probe = f"https://s3.gra.io.cloud.ovh.net/gm-mainnet/{pref + '/' if pref else ''}finalized/epoch={start - 1}/epoch_summary.json"
-        t = get(probe)
-        print("SN28MKT probe", probe, json.dumps(t)[:200])
+    try:
+        print("SN28MKT earnings_epoch_full", json.dumps(ern["epochs"][0])[:1500])
+    except Exception:
+        pass
+    for probe in (f"https://gm-mainnet.s3.gra.io.cloud.ovh.net/v1/finalized/epoch={start - 1}/epoch_summary.json",
+                  f"https://gm-mainnet.s3.gra.io.cloud.ovh.net/v1/finalized/epoch={start - 2}/epoch_summary.json",
+                  f"https://s3.gra.io.cloud.ovh.net/gm-mainnet/v1/finalized/epoch={start - 2}/epoch_summary.json",
+                  "https://gm-mainnet.s3.gra.io.cloud.ovh.net/?prefix=v1/finalized/&max-keys=5"):
+        t = get(probe, as_json=False)
+        print("SN28MKT probe", probe, (t or "None")[:300])
+    for url in ("https://llm.chutes.ai/v1/models", "https://api.deepinfra.com/models/list"):
+        t = get(url, as_json=False)
+        os.makedirs("stats", exist_ok=True)
+        if t:
+            open("stats/" + url.split("//")[1].split("/")[0] + "_models.json", "w").write(t)
+        print("SN28MKT upstream", url, (t or "None")[:200])
     epochs = []
     for e in range(start, start - 60, -1):
         s = get(f"{BASE}/epoch={e}/epoch_summary.json")
