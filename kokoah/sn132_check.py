@@ -59,7 +59,11 @@ async def main():
         res["block"] = block
         prices = await c.read("alpha_prices")
         p = f(prices.get(NETUID))
-        tao_usd = f(await c.read("tao_usd_price"))
+        tao_usd = 0.0
+        try:
+            tao_usd = float(json.load(open("stats/coingecko.json"))["bittensor"]["usd"])
+        except Exception as e:
+            res["cg_err"] = repr(e)[:200]
         res["alpha_price_tao"] = p
         res["tao_usd"] = tao_usd
         mg = await c.read("metagraph", netuid=NETUID)
@@ -81,18 +85,23 @@ async def main():
     rows = []
     for i, h in enumerate(hks):
         usd = em[i] * 20 * p * tao_usd if em else 0
+        tao_day = em[i] * 20 * p if em else 0
         rows.append({"uid": i, "hk": h, "ck": cks[i][:8], "age_h": round((block - reg[i]) * 12 / 3600, 1),
                      "inc": round(inc[i], 5) if inc else None, "alpha_tempo": round(em[i], 4) if em else None,
-                     "usd_day": round(usd, 2), "vali": bool(vp[i]) if i < len(vp) else False,
+                     "usd_day": round(usd, 2), "tao_day": round(tao_day, 4), "vali": bool(vp[i]) if i < len(vp) else False,
                      "roster": units.get(h), "ours": h == OUR_HK})
-    paid = [r for r in rows if r["usd_day"] > 0 and not r["vali"]]
-    paid.sort(key=lambda r: -r["usd_day"])
+    paid = [r for r in rows if (r["alpha_tempo"] or 0) > 0 and not r["vali"]]
+    paid.sort(key=lambda r: -r["tao_day"])
+    res["vali_alpha_tempo"] = round(sum(r["alpha_tempo"] or 0 for r in rows if r["vali"]), 3)
+    res["owner_like"] = [{"uid": r["uid"], "alpha_tempo": r["alpha_tempo"]} for r in rows
+                         if r["vali"] and (r["alpha_tempo"] or 0) > 0][:10]
     res["miners_paid"] = len(paid)
     res["miner_usd_day_total"] = round(sum(r["usd_day"] for r in paid), 2)
+    res["miner_tao_day_total"] = round(sum(r["tao_day"] for r in paid), 4)
     res["paid"] = paid
     res["roster_hotkeys"] = len(units)
     res["roster_not_on_chain_paid"] = [h[:10] for h in units if h not in {r["hk"] for r in paid}]
-    res["newest_regs"] = sorted(({"uid": r["uid"], "age_h": r["age_h"], "usd_day": r["usd_day"],
+    res["newest_regs"] = sorted(({"uid": r["uid"], "age_h": r["age_h"], "usd_day": r["usd_day"], "alpha_tempo": r["alpha_tempo"],
                                   "roster": r["roster"]} for r in rows if not r["vali"]),
                                 key=lambda r: r["age_h"])[:15]
     res["cap_error"] = cap.get("_error") if isinstance(cap, dict) else None
