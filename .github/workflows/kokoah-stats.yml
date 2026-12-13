@@ -41,6 +41,13 @@ jobs:
         continue-on-error: true
       - run: python kokoah/swarm_check.py
         continue-on-error: true
+      - run: python kokoah/launch_history.py
+        continue-on-error: true
+        env:
+          HIST_OFFSETS: "0,1,3"
+          HIST_OUT: "stats/open_hist.jsonl"
+      - run: python kokoah/open_watch.py
+        continue-on-error: true
       - name: Save on the kokoah-paper-data branch
         if: always()
         env:
