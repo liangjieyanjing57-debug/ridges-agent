@@ -1,0 +1,35 @@
+# Past pay history of every Bittensor subnet (public archive node, no keys). Triggered by editing kokoah/HIST.
+name: kokoah-hist
+on:
+  push:
+    branches: [main]
+    paths: [kokoah/HIST]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  hist:
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: kokoah
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q bittensor==11.3.8
+      - run: python kokoah/stats_fetch.py
+        continue-on-error: true
+      - run: python kokoah/launch_history.py
+        continue-on-error: true
+      - name: Save on the kokoah-paper-data branch
+        if: always()
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          stamp="$(date -u +%Y-%m-%d-%H%M)"
+          mkdir -p stats
+          tar czf "/tmp/hist-$stamp.tgz" stats
+          bash kokoah/ci_save.sh "/tmp/hist-$stamp.tgz" "hist/latest.tgz" "hist-$stamp.tgz"
