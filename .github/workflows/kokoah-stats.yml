@@ -29,6 +29,8 @@ jobs:
         continue-on-error: true
       - run: python kokoah/uid_watch.py
         continue-on-error: true
+      - run: python kokoah/sn132_check.py
+        continue-on-error: true
       - name: Save on the kokoah-paper-data branch
         if: always()
         env:
