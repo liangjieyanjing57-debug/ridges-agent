@@ -87,7 +87,7 @@ def main():
         return 0
     models = {m.get("id"): m for m in load_models()}
     matrix, rows = [], []
-    for test in tests:
+    for index, test in enumerate(tests, 1):
         model = models.get(test["model"].split(":", 1)[0])
         if model is None:
             fail(f"OpenRouter has no model {test['model']}")
@@ -102,7 +102,7 @@ def main():
             fail(f"{test['model']} has no token prices")
         if price_in <= 0 or price_out <= 0:
             fail(f"{test['model']} lists a zero price; the cap needs a real one")
-        safe = test["model"].replace("/", "_").replace(":", "_")
+        safe = f'{index:02d}_' + test["model"].replace("/", "_").replace(":", "_") + "_" + test["effort"]
         for fixture in FIXTURES:
             matrix.append({**test, "fixture": fixture, "price_in": round(price_in, 4),
                            "price_out": round(price_out, 4), "key": f"{safe}__{fixture}"})
