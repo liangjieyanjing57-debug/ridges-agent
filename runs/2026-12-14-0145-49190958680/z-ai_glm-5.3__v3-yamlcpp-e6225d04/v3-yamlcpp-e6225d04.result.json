@@ -1,0 +1,30 @@
+{
+ "fixture": "v3-yamlcpp-e6225d04",
+ "model": "z-ai/glm-5.3",
+ "reasoning_effort": "high",
+ "request_timeout_s": "540",
+ "lease_s": 600.0,
+ "price_in_per_m": 0.0697,
+ "price_out_per_m": 1.4,
+ "logprobs_requested": false,
+ "status": "budget_stop",
+ "error": "stopped before call 23: spent $0.2004 + unknown $0.0000 + worst next $0.0565 > cap $0.25",
+ "solve_seconds": 306.0,
+ "deadline_s": 520.0,
+ "max_tokens": 16384,
+ "max_tool_calls": 48,
+ "terminal": false,
+ "model_calls": 22,
+ "prompt_tokens": 884937,
+ "completion_tokens": 30363,
+ "reasoning_tokens": 27114,
+ "cost_usd": 0.2004,
+ "cost_source": "reported",
+ "unknown_cost_upper_usd": 0.0,
+ "providers": [
+  "Cloudflare",
+  "Wafer"
+ ],
+ "cap_usd": 0.25,
+ "budget_stop": "stopped before call 23: spent $0.2004 + unknown $0.0000 + worst next $0.0565 > cap $0.25"
+}

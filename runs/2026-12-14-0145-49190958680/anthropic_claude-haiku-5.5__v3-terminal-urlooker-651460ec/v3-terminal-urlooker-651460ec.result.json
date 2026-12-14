@@ -1,0 +1,29 @@
+{
+ "fixture": "v3-terminal-urlooker-651460ec",
+ "model": "anthropic/claude-haiku-5.5",
+ "reasoning_effort": "high",
+ "request_timeout_s": "540",
+ "lease_s": 600.0,
+ "price_in_per_m": 0.1,
+ "price_out_per_m": 0.5,
+ "logprobs_requested": false,
+ "status": "error",
+ "error": "RuntimeError: Bedrock returned an invalid response",
+ "solve_seconds": 131.3,
+ "deadline_s": 520.0,
+ "max_tokens": 16384,
+ "max_tool_calls": 48,
+ "terminal": true,
+ "model_calls": 8,
+ "prompt_tokens": 194046,
+ "completion_tokens": 28891,
+ "reasoning_tokens": 25539,
+ "cost_usd": 0.0339,
+ "cost_source": "reported",
+ "unknown_cost_upper_usd": 0.0,
+ "providers": [
+  "Claude Platform on AWS"
+ ],
+ "cap_usd": 0.25,
+ "budget_stop": null
+}

@@ -1,0 +1,29 @@
+{
+ "fixture": "v3-yamlcpp-e6225d04",
+ "model": "xiaomi/mimo-v2.6-pro",
+ "reasoning_effort": "high",
+ "request_timeout_s": "540",
+ "lease_s": 600.0,
+ "price_in_per_m": 0.435,
+ "price_out_per_m": 0.87,
+ "logprobs_requested": false,
+ "status": "timeout",
+ "error": "TimeoutError: ",
+ "solve_seconds": 520.3,
+ "deadline_s": 520.0,
+ "max_tokens": 16384,
+ "max_tool_calls": 48,
+ "terminal": false,
+ "model_calls": 12,
+ "prompt_tokens": 211676,
+ "completion_tokens": 25475,
+ "reasoning_tokens": 24699,
+ "cost_usd": 0.0349,
+ "cost_source": "reported",
+ "unknown_cost_upper_usd": 0.0357,
+ "providers": [
+  "DeepInfra"
+ ],
+ "cap_usd": 0.35,
+ "budget_stop": null
+}

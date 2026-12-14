@@ -1,0 +1,29 @@
+{
+ "fixture": "v3-yamlcpp-e6225d04",
+ "model": "deepseek/deepseek-v4.1-flash",
+ "reasoning_effort": "high",
+ "request_timeout_s": "540",
+ "lease_s": 600.0,
+ "price_in_per_m": 0.0498,
+ "price_out_per_m": 0.1992,
+ "logprobs_requested": false,
+ "status": "error",
+ "error": "RuntimeError: Bedrock returned an invalid response",
+ "solve_seconds": 210.3,
+ "deadline_s": 520.0,
+ "max_tokens": 16384,
+ "max_tool_calls": 48,
+ "terminal": false,
+ "model_calls": 11,
+ "prompt_tokens": 204993,
+ "completion_tokens": 54652,
+ "reasoning_tokens": 53999,
+ "cost_usd": 0.0203,
+ "cost_source": "reported",
+ "unknown_cost_upper_usd": 0.0,
+ "providers": [
+  "Relace"
+ ],
+ "cap_usd": 0.15,
+ "budget_stop": null
+}

@@ -1,0 +1,16 @@
+diff --git a/src/eventarchive_store.cpp b/src/eventarchive_store.cpp
+index 1111111..2222222 100644
+--- a/src/eventarchive_store.cpp
++++ b/src/eventarchive_store.cpp
+@@ -113,7 +113,10 @@ int ParseInt(const Node& node) {
+ 
+ std::string ParseString(const Node& node) {
+   Require(node.IsScalar());
+-  return node.Scalar().c_str();
++  // Return the decoded string as-is: scalar payloads may contain embedded NUL
++  // bytes (docs/Event-Archives.md: bytes are the bytes of the decoded string,
++  // including embedded NUL), so going through c_str() would truncate them.
++  return node.Scalar();
+ }
+ 
+ // The four checkpoint fields of a mapping, in a fixed order.

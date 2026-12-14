@@ -1,0 +1,30 @@
+{
+ "fixture": "v3-terminal-urlooker-651460ec",
+ "model": "z-ai/glm-5.3",
+ "reasoning_effort": "high",
+ "request_timeout_s": "540",
+ "lease_s": 600.0,
+ "price_in_per_m": 0.0697,
+ "price_out_per_m": 1.4,
+ "logprobs_requested": false,
+ "status": "error",
+ "error": "RuntimeError: Bedrock returned an invalid response",
+ "solve_seconds": 181.6,
+ "deadline_s": 520.0,
+ "max_tokens": 16384,
+ "max_tool_calls": 48,
+ "terminal": true,
+ "model_calls": 27,
+ "prompt_tokens": 406940,
+ "completion_tokens": 18394,
+ "reasoning_tokens": 17347,
+ "cost_usd": 0.0897,
+ "cost_source": "reported",
+ "unknown_cost_upper_usd": 0.0,
+ "providers": [
+  "ModelRun",
+  "Wafer"
+ ],
+ "cap_usd": 0.25,
+ "budget_stop": null
+}

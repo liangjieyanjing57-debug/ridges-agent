@@ -1,0 +1,72 @@
+[
+ {
+  "http": 200,
+  "seconds": 1.4,
+  "prompt_tokens": 1007,
+  "completion_tokens": 150,
+  "reasoning_tokens": 14,
+  "cost_usd": 0.000176,
+  "cost_source": "reported",
+  "provider": "Claude Platform on AWS",
+  "model": "anthropic/claude-haiku-5.5",
+  "finish_reason": "tool_calls",
+  "tool_calls": 2,
+  "logprob_alternatives": null
+ },
+ {
+  "http": 200,
+  "seconds": 1.9,
+  "prompt_tokens": 4440,
+  "completion_tokens": 477,
+  "reasoning_tokens": 0,
+  "cost_usd": 0.000682,
+  "cost_source": "reported",
+  "provider": "Claude Platform on AWS",
+  "model": "anthropic/claude-haiku-5.5",
+  "finish_reason": "tool_calls",
+  "tool_calls": 6,
+  "logprob_alternatives": null
+ },
+ {
+  "http": 200,
+  "seconds": 44.6,
+  "prompt_tokens": 32950,
+  "completion_tokens": 10324,
+  "reasoning_tokens": 9790,
+  "cost_usd": 0.008457,
+  "cost_source": "reported",
+  "provider": "Claude Platform on AWS",
+  "model": "anthropic/claude-haiku-5.5",
+  "finish_reason": "tool_calls",
+  "tool_calls": 6,
+  "logprob_alternatives": null
+ },
+ {
+  "http": 200,
+  "seconds": 67.1,
+  "prompt_tokens": 44386,
+  "completion_tokens": 15505,
+  "reasoning_tokens": 15136,
+  "cost_usd": 0.012191,
+  "cost_source": "reported",
+  "provider": "Claude Platform on AWS",
+  "model": "anthropic/claude-haiku-5.5",
+  "finish_reason": "tool_calls",
+  "tool_calls": 4,
+  "logprob_alternatives": null
+ },
+ {
+  "http": 200,
+  "seconds": 70.6,
+  "prompt_tokens": 58333,
+  "completion_tokens": 16384,
+  "reasoning_tokens": 16384,
+  "cost_usd": 0.014025,
+  "cost_source": "reported",
+  "provider": "Claude Platform on AWS",
+  "model": "anthropic/claude-haiku-5.5",
+  "finish_reason": "length",
+  "tool_calls": 0,
+  "logprob_alternatives": null
+ }
+]

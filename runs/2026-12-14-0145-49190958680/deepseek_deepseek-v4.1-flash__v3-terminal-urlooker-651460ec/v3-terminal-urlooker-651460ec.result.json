@@ -1,0 +1,30 @@
+{
+ "fixture": "v3-terminal-urlooker-651460ec",
+ "model": "deepseek/deepseek-v4.1-flash",
+ "reasoning_effort": "high",
+ "request_timeout_s": "540",
+ "lease_s": 600.0,
+ "price_in_per_m": 0.0498,
+ "price_out_per_m": 0.1992,
+ "logprobs_requested": false,
+ "status": "error",
+ "error": "RuntimeError: Bedrock returned an invalid response",
+ "solve_seconds": 124.0,
+ "deadline_s": 520.0,
+ "max_tokens": 16384,
+ "max_tool_calls": 48,
+ "terminal": true,
+ "model_calls": 17,
+ "prompt_tokens": 250620,
+ "completion_tokens": 26934,
+ "reasoning_tokens": 24532,
+ "cost_usd": 0.0176,
+ "cost_source": "reported",
+ "unknown_cost_upper_usd": 0.0,
+ "providers": [
+  "Relace",
+  "River"
+ ],
+ "cap_usd": 0.15,
+ "budget_stop": null
+}

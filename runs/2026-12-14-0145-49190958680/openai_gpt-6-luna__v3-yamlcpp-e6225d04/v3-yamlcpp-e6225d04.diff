@@ -1,0 +1,66 @@
+diff --git a/src/eventarchive_query.cpp b/src/eventarchive_query.cpp
+index 0000000..0000000 100644
+--- a/src/eventarchive_query.cpp
++++ b/src/eventarchive_query.cpp
+@@ -353,7 +353,7 @@ class PathResolver {
+     }
+     if (records_[definition].kind != Kind::Scalar)
+       return false;  // null and collection keys are ignored
+-    return records_[definition].value == token.c_str();
++    return records_[definition].value == token;
+   }
+ 
+   /** The value record of `token` in a mapping, or a missing/ambiguous error. */
+diff --git a/src/eventarchive_store.cpp b/src/eventarchive_store.cpp
+index 0000000..0000000 100644
+--- a/src/eventarchive_store.cpp
++++ b/src/eventarchive_store.cpp
+@@ -111,6 +111,6 @@ int ParseInt(const Node& node) {
+ std::string ParseString(const Node& node) {
+   Require(node.IsScalar());
+-  return node.Scalar().c_str();
++  return node.Scalar();
+ }
+ 
+ // The four checkpoint fields of a mapping, in a fixed order.
+@@ -138,11 +138,15 @@ std::shared_ptr<const EventTape> ReadTape(const Node& events) {
+     Require(record.size() == 8);
+ 
+     ArchiveEvent event;
+-    event.kind = static_cast<Kind>(ParseUnsigned(record[0]));
++    const std::uint64_t kind = ParseUnsigned(record[0]);
++    Require(kind <= static_cast<std::uint64_t>(Kind::Anchor));
++    event.kind = static_cast<Kind>(kind);
+     event.mark.pos = ParseInt(record[1]);
+     event.mark.line = ParseInt(record[2]);
+     event.mark.column = ParseInt(record[3]);
+-    event.anchor = static_cast<anchor_t>(ParseUnsigned(record[4]));
++    const std::uint64_t anchor = ParseUnsigned(record[4]);
++    Require(anchor <= std::numeric_limits<anchor_t>::max());
++    event.anchor = static_cast<anchor_t>(anchor);
+     event.tag = ParseString(record[5]);
+     event.value = ParseString(record[6]);
+     event.style = StyleFromCode(ParseUnsigned(record[7]));
+@@ -156,7 +161,7 @@ std::shared_ptr<const EventTape> ReadTape(const Node& events) {
+ 
+ // The single cost model of the archive: the checked sum of the byte lengths of
+ // every scalar payload, including mapping keys, repeated equal scalars, tags
+-// and aliases.  Aliases, nulls, names and structural events cost nothing.
++// and values.  Aliases, nulls, tags, names and structural events cost nothing.
+ std::size_t ScalarBytes(const EventTape& tape) {
+   const std::vector<ArchiveEvent>& records = tape.records();
+   std::size_t total = 0;
+@@ -337,7 +342,12 @@ EventArchive EventArchive::Restore(const std::string& checkpoint) {
+       ThrowInvalidCheckpoint();
+     }
+ 
+-    const std::size_t cost = ScalarBytes(*tape);
++    std::size_t cost = 0;
++    try {
++      cost = ScalarBytes(*tape);
++    } catch (const std::exception&) {
++      ThrowInvalidCheckpoint();
++    }
+     if (cost > std::numeric_limits<std::size_t>::max() - used)
+       ThrowInvalidCheckpoint();
+     used += cost;

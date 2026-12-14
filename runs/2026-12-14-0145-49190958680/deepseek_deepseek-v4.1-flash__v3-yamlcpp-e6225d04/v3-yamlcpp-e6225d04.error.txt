@@ -1,0 +1,29 @@
+Traceback (most recent call last):
+  File "/home/runner/work/ridges-agent/ridges-agent/hone-src/rlvr/neurons/demo_miner.py", line 412, in complete
+    raise ValueError("Bedrock completion did not finish normally")
+ValueError: Bedrock completion did not finish normally
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "/home/runner/work/ridges-agent/ridges-agent/hone/offline_solve.py", line 257, in solve
+    submission = asyncio.run(run_solve(fixture, meter, openrouter, strip_logprobs, lease_s, info))
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/asyncio/runners.py", line 195, in run
+    return runner.run(main)
+           ^^^^^^^^^^^^^^^^
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/asyncio/runners.py", line 118, in run
+    return self._loop.run_until_complete(task)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/asyncio/base_events.py", line 691, in run_until_complete
+    return future.result()
+           ^^^^^^^^^^^^^^^
+  File "/home/runner/work/ridges-agent/ridges-agent/hone/offline_solve.py", line 226, in run_solve
+    _completion, events, submission = await miner._generate(request, reader, deadline)
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/runner/work/ridges-agent/ridges-agent/hone-src/rlvr/neurons/demo_miner.py", line 825, in _generate
+    completion = await self.client.complete(messages, timeout_s=remaining, tools=WORKSPACE_TOOLS)
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/runner/work/ridges-agent/ridges-agent/hone-src/rlvr/neurons/demo_miner.py", line 471, in complete
+    raise RuntimeError("Bedrock returned an invalid response") from exc
+RuntimeError: Bedrock returned an invalid response
