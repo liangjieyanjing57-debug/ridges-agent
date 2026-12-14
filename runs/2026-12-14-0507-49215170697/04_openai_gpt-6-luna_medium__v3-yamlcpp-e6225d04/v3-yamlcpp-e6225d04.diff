@@ -1,0 +1,39 @@
+--- a/src/eventarchive_query.cpp
++++ b/src/eventarchive_query.cpp
+@@ -323,7 +323,7 @@ class PathResolver {
+     }
+     if (records_[definition].kind != Kind::Scalar)
+       return false;  // null and collection keys are ignored
+-    return records_[definition].value == token.c_str();
++    return records_[definition].value == token;
+   }
+ 
+   /** The value record of `token` in a mapping, or a missing/ambiguous error. */
+--- a/src/eventarchive_store.cpp
++++ b/src/eventarchive_store.cpp
+@@ -115,7 +115,7 @@ int ParseInt(const Node& node) {
+ 
+ std::string ParseString(const Node& node) {
+   Require(node.IsScalar());
+-  return node.Scalar().c_str();
++  return node.Scalar();
+ }
+@@ -179,9 +179,12 @@ std::shared_ptr<const EventTape> ReadTape(const Node& events) {
+     Require(record.size() == 8);
+ 
+     ArchiveEvent event;
+-    event.kind = static_cast<Kind>(ParseUnsigned(record[0]));
++    const std::uint64_t kind = ParseUnsigned(record[0]);
++    Require(kind <= static_cast<std::uint64_t>(Kind::Anchor));
++    event.kind = static_cast<Kind>(kind);
+     event.mark.pos = ParseInt(record[1]);
+     event.mark.line = ParseInt(record[2]);
+     event.mark.column = ParseInt(record[3]);
+-    event.anchor = static_cast<anchor_t>(ParseUnsigned(record[4]));
++    const std::uint64_t anchor = ParseUnsigned(record[4]);
++    Require(anchor <=
++            static_cast<std::uint64_t>(std::numeric_limits<anchor_t>::max()));
++    event.anchor = static_cast<anchor_t>(anchor);
+     event.tag = ParseString(record[5]);
+     event.value = ParseString(record[6]);
+     event.style = StyleFromCode(ParseUnsigned(record[7]));

@@ -1,0 +1,73 @@
+diff --git a/src/eventarchive_query.cpp b/src/eventarchive_query.cpp
+index 0000000..0000000 100644
+--- a/src/eventarchive_query.cpp
++++ b/src/eventarchive_query.cpp
+@@ -408,3 +408,3 @@ class PathResolver {
+       return false;  // null and collection keys are ignored
+-    return records_[definition].value == token.c_str();
++    return records_[definition].value == token;
+   }
+diff --git a/src/eventarchive_store.cpp b/src/eventarchive_store.cpp
+index 0000000..0000000 100644
+--- a/src/eventarchive_store.cpp
++++ b/src/eventarchive_store.cpp
+@@ -106,3 +106,3 @@ std::string ParseString(const Node& node) {
+   Require(node.IsScalar());
+-  return node.Scalar().c_str();
++  return node.Scalar();
+ }
+@@ -146,10 +146,14 @@ std::shared_ptr<const EventTape> ReadTape(const Node& events) {
+ 
+     ArchiveEvent event;
+-    event.kind = static_cast<Kind>(ParseUnsigned(record[0]));
++    const std::uint64_t kind = ParseUnsigned(record[0]);
++    Require(kind <= static_cast<std::uint64_t>(Kind::Anchor));
++    event.kind = static_cast<Kind>(kind);
+     event.mark.pos = ParseInt(record[1]);
+     event.mark.line = ParseInt(record[2]);
+     event.mark.column = ParseInt(record[3]);
+-    event.anchor = static_cast<anchor_t>(ParseUnsigned(record[4]));
++    const std::uint64_t anchor = ParseUnsigned(record[4]);
++    Require(anchor <= std::numeric_limits<anchor_t>::max());
++    event.anchor = static_cast<anchor_t>(anchor);
+     event.tag = ParseString(record[5]);
+     event.value = ParseString(record[6]);
+     event.style = StyleFromCode(ParseUnsigned(record[7]));
+@@ -167,3 +171,3 @@ std::size_t ScalarBytes(const EventTape& tape) {
+-// every scalar payload, including mapping keys, repeated equal scalars, tags
+-// and aliases.  Aliases, nulls, names and structural events cost nothing.
++// every scalar payload, including mapping keys and repeated equal scalars.
++// Tags, aliases, nulls, names and structural events cost nothing.
+ std::size_t ScalarBytes(const EventTape& tape) {
+@@ -203,13 +207,13 @@ bool EventArchive::AppendNext(Parser& parser, std::uint64_t& assigned_id) {
+   const std::size_t cost = ScalarBytes(*tape);
+ 
++  // Admission is decided before any eviction or identifier assignment.
++  if (cost > max_scalar_bytes_)
++    throw std::runtime_error(kExceedsLimit);
++
+   // Identifier overflow: identifiers are never reused, so the counter running
+   // out is a hard error, not a wrap-around.
+   if (next_id_ == std::numeric_limits<std::uint64_t>::max())
+     throw std::runtime_error("event archive: identifier overflow");
+ 
+-  // Admission is decided before any eviction or identifier assignment.
+-  if (cost > max_scalar_bytes_)
+-    throw std::runtime_error(kExceedsLimit);
+-
+   // Evict the oldest complete documents until the new document fits.  Equality
+   // with the limit fits, and `cost <= max_scalar_bytes_` keeps the subtraction
+@@ -386,7 +390,12 @@ EventArchive EventArchive::Restore(const std::string& checkpoint) {
+       ThrowInvalidCheckpoint();
+     }
+ 
+-    const std::size_t cost = ScalarBytes(*tape);
++    std::size_t cost = 0;
++    try {
++      cost = ScalarBytes(*tape);
++    } catch (const std::exception&) {
++      ThrowInvalidCheckpoint();
++    }
+     if (cost > std::numeric_limits<std::size_t>::max() - used)
+       ThrowInvalidCheckpoint();
+     used += cost;

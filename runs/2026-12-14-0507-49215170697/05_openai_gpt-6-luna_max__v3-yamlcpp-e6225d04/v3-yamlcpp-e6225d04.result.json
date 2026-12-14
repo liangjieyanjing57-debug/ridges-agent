@@ -1,0 +1,29 @@
+{
+ "fixture": "v3-yamlcpp-e6225d04",
+ "model": "openai/gpt-6-luna",
+ "reasoning_effort": "max",
+ "request_timeout_s": "540",
+ "lease_s": 600.0,
+ "price_in_per_m": 0.1,
+ "price_out_per_m": 0.5,
+ "logprobs_requested": false,
+ "status": "error",
+ "error": "RuntimeError: Bedrock returned an invalid response",
+ "solve_seconds": 289.6,
+ "deadline_s": 520.0,
+ "max_tokens": 16384,
+ "max_tool_calls": 48,
+ "terminal": false,
+ "model_calls": 11,
+ "prompt_tokens": 361837,
+ "completion_tokens": 45471,
+ "reasoning_tokens": 44238,
+ "cost_usd": 0.0364,
+ "cost_source": "reported",
+ "unknown_cost_upper_usd": 0.0,
+ "providers": [
+  "OpenAI"
+ ],
+ "cap_usd": 0.1,
+ "budget_stop": null
+}

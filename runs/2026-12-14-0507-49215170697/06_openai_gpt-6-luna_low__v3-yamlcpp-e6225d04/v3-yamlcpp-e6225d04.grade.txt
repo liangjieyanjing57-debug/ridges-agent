@@ -1,0 +1,75 @@
+status: failed (check_failed)
+reason: candidate output did not match the verifier
+  00-d1-alias-binary-pick: passed
+  01-d1-alias-binary-lone: passed
+  02-d1-alias-key-no-prefix: passed
+  03-d2-nul-trigger-rtrip: failed
+  04-d2-nul-quota-admit: skipped
+  05-d2-nul-handmade-ckpt: skipped
+failed check:
+  Command (argv): ["/usr/bin/python3","-c","<inline script below>"]
+  Working directory: "/work"
+  Stdin: ""
+  Required exit code: 0
+  Required stdout: "append 1 id=0 used=13\nrestored used=13 docs=1\noriginal key=6c656674007269676874\nrestored key=6c656674007269676874\nemit_equal=1\ninspect_restored=6c656674007269676874\nbuild_restored=6c656674007269676874\nresave_equal=1\nexit=0\n"
+  Required stderr: not checked
+  Inline script:
+  import os, subprocess, sys, tempfile, shutil
+  SRC = r'''
+  #include <iostream>
+  #include <sstream>
+  #include <string>
+  #include <cstdio>
+  #include "yaml-cpp/yaml.h"
+  static std::string hex(const std::string& s) {
+    std::string o; char b[4];
+    for (unsigned char c : s) { std::snprintf(b, sizeof b, "%02x", c); o += b; }
+    return o.empty() ? "-" : o;
+  }
+  static void show(const char* label, const std::string& emitted) {
+    try {
+      YAML::Node n = YAML::Load(emitted);
+      std::cout << label << " key=" << hex(n["key"].Scalar()) << "\n";
+    } catch (...) { std::cout << label << " reload error\n"; }
+  }
+  int main() {
+    YAML::EventArchive a(128);
+    std::istringstream in("key: \"left\\0right\"\n");
+    YAML::Parser p(in);
+    std::uint64_t id = 99;
+    bool ok = a.AppendNext(p, id);
+    std::cout << "append " << ok << " id=" << id << " used=" << a.UsedScalarBytes() << "\n";
+    std::string saved = a.Save();
+    try {
+      YAML::EventArchive r = YAML::EventArchive::Restore(saved);
+      std::cout << "restored used=" << r.UsedScalarBytes() << " docs=" << r.Documents().size() << "\n";
+      std::string e0 = a.Emit(0), e1 = r.Emit(0);
+      show("original", e0);
+      show("restored", e1);
+      std::cout << "emit_equal=" << (e0 == e1) << "\n";
+      std::cout << "inspect_restored=" << hex(r.Inspect(0, "/key").scalar) << "\n";
+      std::cout << "build_restored=" << hex(r.Build(0)["key"].Scalar()) << "\n";
+      std::cout << "resave_equal=" << (r.Save() == saved) << "\n";
+    } catch (const std::exception& e) {
+      std::cout << "error: " << e.what() << "\n";
+    }
+    return 0;
+  }
+  '''
+  tmp = tempfile.mkdtemp(prefix="eachk1_")
+  try:
+      b = subprocess.run([sys.executable, ".rlvr/build.py"], stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, timeout=55)
+      if b.returncode != 0:
+          print("build failed"); sys.exit(0)
+      drv = os.path.join(tmp, "d.cpp"); exe = os.path.join(tmp, "d")
+      open(drv, "w").write(SRC)
+      c = subprocess.run(["g++", "-std=c++17", "-O0", "-Iinclude", drv, ".prebuilt/libyaml-cpp.a", "-o", exe],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=40)
+      if c.returncode != 0:
+          print("driver compile failed"); sys.exit(0)
+      r = subprocess.run([exe], capture_output=True, text=True, timeout=20)
+      sys.stdout.write(r.stdout)
+      print("exit=%d" % r.returncode)
+  finally:
+      shutil.rmtree(tmp, ignore_errors=True)

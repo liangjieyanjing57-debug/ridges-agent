@@ -1,0 +1,126 @@
+diff --git a/src/eventarchive_query.cpp b/src/eventarchive_query.cpp
+index 0000000..0000000 100644
+--- a/src/eventarchive_query.cpp
++++ b/src/eventarchive_query.cpp
+@@ -347,7 +347,7 @@ class PathResolver {
+     }
+     if (records_[definition].kind != Kind::Scalar)
+       return false;  // null and collection keys are ignored
+-    return records_[definition].value == token.c_str();
++    return records_[definition].value == token;
+   }
+ 
+   /** The value record of `token` in a mapping, or a missing/ambiguous error. */
+diff --git a/src/eventarchive_store.cpp b/src/eventarchive_store.cpp
+index 0000000..0000000 100644
+--- a/src/eventarchive_store.cpp
++++ b/src/eventarchive_store.cpp
+@@ -104,6 +104,6 @@ int ParseInt(const Node& node) {
+ std::string ParseString(const Node& node) {
+   Require(node.IsScalar());
+-  return node.Scalar().c_str();
++  return node.Scalar();
+ }
+ 
+ // The four checkpoint fields of a mapping, in a fixed order.
+@@ -146,11 +146,15 @@ std::shared_ptr<const EventTape> ReadTape(const Node& events) {
+     Require(record.size() == 8);
+ 
+     ArchiveEvent event;
+-    event.kind = static_cast<Kind>(ParseUnsigned(record[0]));
++    const std::uint64_t kind = ParseUnsigned(record[0]);
++    Require(kind <= static_cast<std::uint64_t>(Kind::Anchor));
++    event.kind = static_cast<Kind>(kind);
+     event.mark.pos = ParseInt(record[1]);
+     event.mark.line = ParseInt(record[2]);
+     event.mark.column = ParseInt(record[3]);
+-    event.anchor = static_cast<anchor_t>(ParseUnsigned(record[4]));
++    const std::uint64_t anchor = ParseUnsigned(record[4]);
++    Require(anchor <= std::numeric_limits<anchor_t>::max());
++    event.anchor = static_cast<anchor_t>(anchor);
+     event.tag = ParseString(record[5]);
+     event.value = ParseString(record[6]);
+     event.style = StyleFromCode(ParseUnsigned(record[7]));
+@@ -170,7 +175,7 @@ std::size_t ScalarBytes(const EventTape& tape) {
+ 
+ // The single cost model of the archive: the checked sum of the byte lengths of
+ // every scalar payload, including mapping keys, repeated equal scalars, tags
+-// and aliases.  Aliases, nulls, names and structural events cost nothing.
++// and aliases. Tags, aliases, nulls, names and structural events cost nothing.
+ std::size_t ScalarBytes(const EventTape& tape) {
+   const std::vector<ArchiveEvent>& records = tape.records();
+   std::size_t total = 0;
+@@ -224,5 +229,7 @@ bool EventArchive::AppendNext(Parser& parser, std::uint64_t& assigned_id) {
+   // with the limit fits, and `cost <= max_scalar_bytes_` keeps the subtraction
+   // below well defined.
++  // Insert first so an allocation failure cannot leave earlier entries evicted.
++  entries_.push_back(entry);
+   while (used_scalar_bytes_ > max_scalar_bytes_ - cost) {
+     used_scalar_bytes_ -= entries_.front().scalar_bytes;
+     entries_.pop_front();  // the tape itself survives in any existing cursor
+@@ -235,9 +241,4 @@ bool EventArchive::AppendNext(Parser& parser, std::uint64_t& assigned_id) {
+   const std::uint64_t id = next_id_;
+-  Entry entry;
+-  entry.id = id;
+-  entry.tape = tape;
+-  entry.scalar_bytes = cost;
+-  entries_.push_back(entry);
+   used_scalar_bytes_ += cost;
+   ++next_id_;
+   assigned_id = id;
+@@ -343,6 +348,11 @@ EventArchive EventArchive::Restore(const std::string& checkpoint) {
+       ThrowInvalidCheckpoint();
+     }
+ 
+-    const std::size_t cost = ScalarBytes(*tape);
++    std::size_t cost = 0;
++    try {
++      cost = ScalarBytes(*tape);
++    } catch (const std::exception&) {
++      ThrowInvalidCheckpoint();
++    }
+     if (cost > std::numeric_limits<std::size_t>::max() - used)
+       ThrowInvalidCheckpoint();
+diff --git a/test/eventarchive_test.cpp b/test/eventarchive_test.cpp
+new file mode 100644
+index 0000000..0000000
+--- /dev/null
++++ b/test/eventarchive_test.cpp
+@@ -0,0 +1,37 @@
++#include <cstdint>
++#include <sstream>
++#include <stdexcept>
++#include <string>
++
++#include "gtest/gtest.h"
++#include "yaml-cpp/yaml.h"
++
++TEST(EventArchiveTest, AliasKeysCompareEmbeddedNullsByteForByte) {
++  std::istringstream input(
++      "? &key \"a\\0b\"\n"
++      ": first\n"
++      "? *key\n"
++      ": second\n");
++  YAML::Parser parser(input);
++  YAML::EventArchive archive(64);
++  std::uint64_t id = 0;
++  ASSERT_TRUE(archive.AppendNext(parser, id));
++
++  std::string pointer("/");
++  pointer.append("a\0b", 3);
++  EXPECT_THROW(archive.Inspect(id, pointer), std::runtime_error);
++}
++
++TEST(EventArchiveTest, CheckpointPreservesEmbeddedNullScalarBytes) {
++  std::istringstream input("payload: \"x\\0y\"\n");
++  YAML::Parser parser(input);
++  YAML::EventArchive archive(64);
++  std::uint64_t id = 0;
++  ASSERT_TRUE(archive.AppendNext(parser, id));
++
++  const std::string expected("x\0y", 3);
++  EXPECT_EQ(expected, archive.Inspect(id, "/payload").scalar);
++
++  YAML::EventArchive restored = YAML::EventArchive::Restore(archive.Save());
++  EXPECT_EQ(expected, restored.Inspect(id, "/payload").scalar);
++}

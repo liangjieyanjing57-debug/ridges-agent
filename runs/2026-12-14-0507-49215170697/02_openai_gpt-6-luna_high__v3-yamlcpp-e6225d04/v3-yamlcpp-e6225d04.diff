@@ -1,0 +1,63 @@
+diff --git a/src/eventarchive_query.cpp b/src/eventarchive_query.cpp
+index 5f0ec12..25049f9 100644
+--- a/src/eventarchive_query.cpp
++++ b/src/eventarchive_query.cpp
+@@ -343,7 +343,7 @@ class PathResolver {
+     }
+     if (records_[definition].kind != Kind::Scalar)
+       return false;  // null and collection keys are ignored
+-    return records_[definition].value == token.c_str();
++    return records_[definition].value == token;
+   }
+ 
+   /** The value record of `token` in a mapping, or a missing/ambiguous error. */
+diff --git a/src/eventarchive_store.cpp b/src/eventarchive_store.cpp
+index 8d63dc2..585ca90 100644
+--- a/src/eventarchive_store.cpp
++++ b/src/eventarchive_store.cpp
+@@ -120,6 +120,6 @@ int ParseInt(const Node& node) {
+ std::string ParseString(const Node& node) {
+   Require(node.IsScalar());
+-  return node.Scalar().c_str();
++  return node.Scalar();
+ }
+ 
+ // The four checkpoint fields of a mapping, in a fixed order.
+diff --git a/test/eventarchive_test.cpp b/test/eventarchive_test.cpp
+new file mode 100644
+index 0000000..a1f2ce8
+--- /dev/null
++++ b/test/eventarchive_test.cpp
+@@ -0,0 +1,32 @@
++#include <cstdint>
++#include <sstream>
++#include <stdexcept>
++#include <string>
++
++#include "gtest/gtest.h"
++#include "yaml-cpp/yaml.h"
++
++TEST(EventArchiveTest, InspectComparesAliasKeysIncludingEmbeddedNuls) {
++  YAML::EventArchive archive(32);
++  std::istringstream input("{&key a: first, *key: second}");
++  YAML::Parser parser(input);
++  std::uint64_t id = 0;
++  ASSERT_TRUE(archive.AppendNext(parser, id));
++
++  const std::string pointer = std::string("/") + std::string("a\0b", 3);
++  EXPECT_THROW(archive.Inspect(id, pointer), std::runtime_error);
++}
++
++TEST(EventArchiveTest, CheckpointPreservesEmbeddedNulsInScalarValues) {
++  YAML::EventArchive archive(2);
++  std::istringstream input("\"\\0x\"");
++  YAML::Parser parser(input);
++  std::uint64_t id = 0;
++  ASSERT_TRUE(archive.AppendNext(parser, id));
++
++  const std::string payload("\0x", 2);
++  EXPECT_EQ(payload, archive.Inspect(id, "").scalar);
++
++  YAML::EventArchive restored = YAML::EventArchive::Restore(archive.Save());
++  EXPECT_EQ(payload, restored.Inspect(id, "").scalar);
++}

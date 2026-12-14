@@ -1,0 +1,8 @@
+status: failed (check_failed)
+reason: candidate output did not match the verifier
+  00-summary-and-receipt-account: failed
+  01-complete-dispatch-ledger: skipped
+  02-receiver-streams-and-exhaust: skipped
+  03-complete-alarm-emissions-and: skipped
+  04-all-notification-previews: skipped
+  05-preserved-recovery-material: skipped

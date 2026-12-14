@@ -1,0 +1,2 @@
+status: rejected (patch_apply_failed)
+reason: error: corrupt patch at line 21

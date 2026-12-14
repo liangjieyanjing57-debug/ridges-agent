@@ -1,0 +1,11 @@
+--- a/src/eventarchive_query.cpp
++++ b/src/eventarchive_query.cpp
+@@ -358,7 +358,7 @@ class PathResolver {
+     }
+     if (records_[definition].kind != Kind::Scalar)
+       return false;  // null and collection keys are ignored
+-    return records_[definition].value == token.c_str();
++    return records_[definition].value == token;
+   }
+ 
+   /** The value record of `token` in a mapping, or a missing/ambiguous error. */

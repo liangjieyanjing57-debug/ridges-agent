@@ -1,0 +1,7 @@
+status: passed
+  00-summary-and-receipt-account: passed
+  01-complete-dispatch-ledger: passed
+  02-receiver-streams-and-exhaust: passed
+  03-complete-alarm-emissions-and: passed
+  04-all-notification-previews: passed
+  05-preserved-recovery-material: passed

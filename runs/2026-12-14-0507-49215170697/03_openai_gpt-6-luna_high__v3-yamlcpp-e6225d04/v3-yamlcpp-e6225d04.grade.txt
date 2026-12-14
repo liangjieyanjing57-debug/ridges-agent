@@ -1,0 +1,7 @@
+status: passed
+  00-d1-alias-binary-pick: passed
+  01-d1-alias-binary-lone: passed
+  02-d1-alias-key-no-prefix: passed
+  03-d2-nul-trigger-rtrip: passed
+  04-d2-nul-quota-admit: passed
+  05-d2-nul-handmade-ckpt: passed

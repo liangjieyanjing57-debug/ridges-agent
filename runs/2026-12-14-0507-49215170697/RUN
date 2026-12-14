@@ -1,0 +1,9 @@
+# Hone offline test, round 3 (repeatability). Approved by the owner on 2026-12-14 10:16 JST ("金使っていいから確かめて").
+# GPT-6 Luna passed both sample tasks once; run it again three times each to see whether that holds. At most $1.20.
+# <OpenRouter model>   <reasoning effort>   <cap USD per task>
+openai/gpt-6-luna      high                 0.10
+openai/gpt-6-luna      high                 0.10
+openai/gpt-6-luna      high                 0.10
+openai/gpt-6-luna      medium               0.10
+openai/gpt-6-luna      max                  0.10
+openai/gpt-6-luna      low                  0.10

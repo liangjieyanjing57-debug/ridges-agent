@@ -1,0 +1,88 @@
+status: failed (check_failed)
+reason: candidate output did not match the verifier
+  00-d1-alias-binary-pick: failed
+  01-d1-alias-binary-lone: skipped
+  02-d1-alias-key-no-prefix: skipped
+  03-d2-nul-trigger-rtrip: skipped
+  04-d2-nul-quota-admit: skipped
+  05-d2-nul-handmade-ckpt: skipped
+failed check:
+  Command (argv): ["/usr/bin/python3","-c","<inline script below>"]
+  Working directory: "/work"
+  Stdin: ""
+  Required exit code: 0
+  Required stdout: "trigger/tenant: scalar 'scoped' line=4\ntrigger/plain: scalar 'base' line=3\nreversed/tenant: scalar 'scoped' line=1\nreversed/plain: scalar 'base' line=2\nnested/prod-port: scalar 'special' line=3\nnested/gen-port: scalar 'generic' line=2\nmulti/ab: scalar 'AB' line=2\nmulti/ac: scalar 'AC' line=3\nmulti/a: scalar 'A' line=1\nexit 0\n"
+  Required stderr: not checked
+  Inline script:
+  import os, subprocess, sys, tempfile
+  
+  def lit(b):
+      if isinstance(b, str):
+          b = b.encode()
+      return '"' + ''.join('\\%03o' % c for c in b) + '"'
+  
+  HEAD = r'''
+  #include <yaml-cpp/yaml.h>
+  #include <iostream>
+  #include <sstream>
+  #include <string>
+  #include <cstdio>
+  static std::string esc(const std::string& s) {
+    std::string o;
+    for (unsigned char c : s) {
+      if (c >= 32 && c < 127 && c != '\\') o += (char)c;
+      else { char b[8]; std::snprintf(b, sizeof b, "\\x%02x", c); o += b; }
+    }
+    return o;
+  }
+  static const char* tn(YAML::NodeType::value t) {
+    switch (t) { case YAML::NodeType::Null: return "null"; case YAML::NodeType::Scalar: return "scalar";
+      case YAML::NodeType::Sequence: return "seq"; case YAML::NodeType::Map: return "map"; default: return "other"; }
+  }
+  static void q(const YAML::EventArchive& a, std::uint64_t id, const std::string& label, const std::string& p) {
+    try {
+      YAML::ArchiveNodeInfo i = a.Inspect(id, p);
+      std::cout << label << ": " << tn(i.type) << " '" << esc(i.scalar) << "' line=" << i.mark.line << "\n";
+    } catch (const std::runtime_error& e) {
+      std::cout << label << ": error " << esc(e.what()) << "\n";
+    } catch (...) {
+      std::cout << label << ": other-exception\n";
+    }
+  }
+  int main() {
+  '''
+  
+  def run(cases):
+      """cases: list of (label, yaml_text, [(qlabel, pointer_bytes)])"""
+      body = []
+      for n, (label, doc, queries) in enumerate(cases):
+          body.append('{ YAML::EventArchive a(100000); std::istringstream in(std::string(%s, %d)); YAML::Parser p(in); std::uint64_t id = 0;' % (lit(doc), len(doc.encode())))
+          body.append(' try { a.AppendNext(p, id); } catch (const std::exception& e) { std::cout << "%s: append-error " << e.what() << "\\n"; }' % label)
+          for ql, ptr in queries:
+              pb = ptr.encode('latin-1') if isinstance(ptr, str) else ptr
+              body.append(' q(a, id, "%s/%s", std::string(%s, %d));' % (label, ql, lit(pb), len(pb)))
+          body.append('}')
+      src = HEAD + '\n'.join(body) + '\nreturn 0; }\n'
+      tmp = tempfile.mkdtemp(prefix='chk')
+      drv = os.path.join(tmp, 'drv.cpp'); exe = os.path.join(tmp, 'drv')
+      open(drv, 'w').write(src)
+      r = subprocess.run([sys.executable, '.rlvr/build.py'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60)
+      if r.returncode:
+          print('build failed'); return
+      r = subprocess.run(['g++', '-std=c++17', '-Iinclude', drv, '.prebuilt/libyaml-cpp.a', '-o', exe], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60)
+      if r.returncode:
+          print('link failed'); return
+      r = subprocess.run([exe], capture_output=True, timeout=20)
+      sys.stdout.write(r.stdout.decode('latin-1'))
+      print('exit', r.returncode)
+  cases = [
+    ("trigger", 'seeds:\n  - &a route\n  - &b "route\\0tenant"\n*a : base\n*b : scoped\n',
+     [("tenant", "/route\x00tenant"), ("plain", "/route")]),
+    ("reversed", 'seeds: [&b "route\\0tenant", &a route]\n*b : scoped\n*a : base\n',
+     [("tenant", "/route\x00tenant"), ("plain", "/route")]),
+    ("nested", 'defs: [&g "env\\0prod", &h env]\ncfg:\n  *h : {port: generic}\n  *g : {port: special}\n',
+     [("prod-port", "/cfg/env\x00prod/port"), ("gen-port", "/cfg/env/port")]),
+    ("multi", 'k: [&x "a\\0b", &y "a\\0c", &z a]\n*z : A\n*x : AB\n*y : AC\n',
+     [("ab", "/a\x00b"), ("ac", "/a\x00c"), ("a", "/a")]),
+  ]
+  run(cases)
