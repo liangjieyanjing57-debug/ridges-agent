@@ -22,8 +22,10 @@ jobs:
       - run: pip install -q bittensor==11.3.8
       - run: python kokoah/stats_fetch.py
         continue-on-error: true
-      - run: python kokoah/cand4.py
+      - run: python kokoah/or_check.py
         continue-on-error: true
+        env:
+          OR_KEY: ${{ secrets.OPENROUTER_API_KEY }}
       - name: Save on the kokoah-paper-data branch
         if: always()
         env:
