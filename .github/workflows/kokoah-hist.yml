@@ -22,7 +22,7 @@ jobs:
       - run: pip install -q bittensor==11.3.8
       - run: python kokoah/stats_fetch.py
         continue-on-error: true
-      - run: python kokoah/cand5.py
+      - run: python kokoah/cand6.py
         continue-on-error: true
       - name: Save on the kokoah-paper-data branch
         if: always()
