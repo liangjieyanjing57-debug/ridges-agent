@@ -22,10 +22,10 @@ jobs:
         run: |
           git clone -q https://github.com/synthdataco/synth-lib slib
           cd slib && git checkout -q a871252 && uv sync -q
-      - name: probe api
+      - name: wait for synth api (up to 3h)
         run: |
-          for u in "https://api.synthdata.co/validation/scores/historical?from=2026-12-15T00:00:00Z&to=2026-12-16T00:00:00Z&asset=BTC&time_length=86400&time_increment=300" "https://api.synthdata.co/validation/scores/historical?from=2026-12-02T00:00:00Z&to=2026-12-03T00:00:00Z&asset=BTC&time_length=86400&time_increment=300"; do
-            curl -s -m 60 -o /tmp/o -w "%{http_code} %{size_download}\n" "$u"; head -c 300 /tmp/o; echo; done
+          u="https://api.synthdata.co/validation/scores/historical?from=2026-12-15T00:00:00Z&to=2026-12-16T00:00:00Z&asset=BTC&time_length=86400&time_increment=300"
+          for i in $(seq 1 36); do c=$(curl -s -m 60 -o /tmp/o -w "%{http_code}" "$u"); echo "$(date -u +%H:%M) $c $(head -c 120 /tmp/o | tr -d '\n')"; [ "$c" = 200 ] && exit 0; sleep 300; done; exit 1
       - name: market data
         working-directory: slib
         run: |
