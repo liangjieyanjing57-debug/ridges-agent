@@ -1,0 +1,40 @@
+# SN50 Synth backtest of our model vs the live field (public data, no keys). Triggered by editing synth/RUN.
+name: synth-bt
+on:
+  push:
+    branches: [main]
+    paths: [synth/RUN]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  bt:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v5
+      - name: synth-lib
+        run: |
+          git clone -q https://github.com/synthdataco/synth-lib slib
+          cd slib && git checkout -q a871252 && uv sync -q
+      - name: market data
+        working-directory: slib
+        run: |
+          for a in BTC ETH SOL XRP; do uv run synth_lib/preparation/market_data.py --asset $a --start 2026-11-18 --end 2026-12-17 2>&1 | tail -2; done
+      - name: backtest
+        working-directory: slib
+        run: uv run python ../synth/bt.py 2>&1 | tee ../bt_log.txt | grep -E "^(BT|  rank:|--- BACKTEST|Traceback|  File|[A-Za-z]*Error)" 
+      - name: save
+        if: always()
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          stamp="$(date -u +%Y-%m-%d-%H%M)"
+          mkdir -p stats/synth && cp bt_log.txt stats/synth/ 2>/dev/null; cp slib/bt_out.json stats/synth/ 2>/dev/null
+          find slib/miner_outputs -name "*.png" -path "*estimated_earnings*" -exec cp {} stats/synth/ \; 2>/dev/null
+          find slib/miner_outputs -name "rank_evolution_TOTAL*" -exec cp {} stats/synth/ \; 2>/dev/null
+          tar czf "/tmp/synth-$stamp.tgz" stats
+          bash kokoah/ci_save.sh "/tmp/synth-$stamp.tgz" "synth/latest.tgz" "synth-$stamp.tgz"
