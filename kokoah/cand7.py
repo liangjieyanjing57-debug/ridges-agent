@@ -70,7 +70,9 @@ async def main():
             rows.append({"uid": i, "ck": str(cols["coldkeys"][i]), "hk": str(cols["hotkeys"][i]), "alpha_day": em, "tao_day": em * px,
                          "usd_day": em * px * (usd or 0), "inc": inc, "div": dv, "vp": vp, "ip": ip, "port": port,
                          "age_d": round((block - f(cols["block_at_registration"][i])) / 7200, 2)})
-        miners = [r for r in rows if r["inc"] > 0]
+        miners = [r for r in rows if r["alpha_day"] > 0 and r["div"] == 0 and not r["vp"]]
+        vals = [r for r in rows if r["alpha_day"] > 0 and (r["div"] > 0 or r["vp"])]
+        print("SN92 VALIDATOR-ish", [(r["uid"], round(r["alpha_day"], 1), r["ck"][:6]) for r in vals][:20])
         tot_m = sum(r["alpha_day"] for r in miners)
         tot_all = sum(r["alpha_day"] for r in rows)
         print("SN92 total_alpha_day", round(tot_all, 1), "miner_alpha_day", round(tot_m, 1), "miner_tao_day", round(tot_m * px, 3), "miner_usd_day", round(tot_m * px * (usd or 0)))
