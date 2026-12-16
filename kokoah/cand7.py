@@ -1,8 +1,9 @@
-"""SN5 go-live check: is our miner registered, advertised on chain, and reachable from outside? Public data only (coldkey is public)."""
+"""SN92 REAX check: who is paid, how much, how many operators (coldkeys), and which model each paid miner serves. Public data only."""
 import asyncio, ipaddress, json, os, urllib.request
+from concurrent.futures import ThreadPoolExecutor
 
-OUR_CK = "5EqJSjjCf3Pc94por5ep4sNyUCUVtuVCqkzQNLKVasSA5tgo"
 os.makedirs("stats/cand3", exist_ok=True)
+NET = 92
 
 
 def f(x):
@@ -30,44 +31,16 @@ def ip_port(ax):
 
 
 def probe(ip, port):
-    if not ip or not port or ip in ("0.0.0.0",):
-        return "no-axon"
-    try:
-        with urllib.request.urlopen(f"http://{ip}:{port}/health", timeout=10) as r:
-            return f"{r.status} {r.read(200).decode(errors='replace')}"
-    except Exception as e:
-        return f"ERR {type(e).__name__}: {str(e)[:120]}"
-
-
-def dash(our_hks):
-    """Per-validator 24 h aggregates from the public Hone dashboard, summed for our hotkeys."""
-    import urllib.parse
-    def get(u, t=60):
-        with urllib.request.urlopen(urllib.request.Request(u, headers={"User-Agent": "Mozilla/5.0 (research)"}), timeout=t) as r:
-            return json.loads(r.read())
-    tot = {"attempts": 0, "verdicts": 0, "passes": 0, "validators_seen": 0, "lat_ms": []}
-    try:
-        cfg = get("https://honedashboard.com/api/config")
-    except Exception as e:
-        print("SN5LIVE DASH config fail", repr(e)[:120]); return tot
-    for v in cfg.get("validators", []):
-        q = urllib.parse.urlencode({"validator": v["hotkey"], "window_minutes": 1440})
+    out = {}
+    if not ip or not port or ip == "0.0.0.0":
+        return {"axon": "none"}
+    for path in ("/health", "/v1/models", "/models", "/info", "/"):
         try:
-            rows = get(f"https://honedashboard.com/api/aggregates?{q}").get("aggregates", [])
+            with urllib.request.urlopen(f"http://{ip}:{port}{path}", timeout=6) as r:
+                out[path] = f"{r.status} {r.read(400).decode(errors='replace')}"
         except Exception as e:
-            print("SN5LIVE DASH fail", v.get("name"), repr(e)[:80]); continue
-        for r in rows:
-            if r.get("hotkey") in our_hks:
-                a, vd, ps = r.get("attempts_in_window") or 0, r.get("verdicts_received") or 0, r.get("passes") or 0
-                tot["attempts"] += a; tot["verdicts"] += vd; tot["passes"] += ps
-                if a: tot["validators_seen"] += 1
-                if r.get("median_latency_ms"): tot["lat_ms"].append(r["median_latency_ms"])
-                print("SN5LIVE DASH", v.get("name"), "uid", r.get("uid"), "attempts", a, "verdicts", vd, "passes", ps,
-                      "acc", r.get("accuracy"), "lat_ms", r.get("median_latency_ms"), "last", r.get("last_evaluated_at"))
-    acc = tot["passes"] / tot["verdicts"] if tot["verdicts"] else None
-    print("SN5LIVE DASH TOTAL attempts", tot["attempts"], "verdicts", tot["verdicts"], "passes", tot["passes"], "acc", acc,
-          "validators_with_attempts", tot["validators_seen"])
-    return tot
+            out[path] = f"ERR {type(e).__name__}: {str(e)[:80]}"
+    return out
 
 
 async def main():
@@ -78,50 +51,41 @@ async def main():
             pr = await c.read("tao_usd_price"); usd = pr.get("feed_usd") or pr.get("accepted_usd")
         except Exception:
             usd = None
-        m = await c.read("metagraph", netuid=5)
+        m = await c.read("metagraph", netuid=NET)
         g = m.get
         n = len(g("hotkeys") or [])
         block = f(g("block"))
-        cols = {k: (g(k) or []) for k in ("hotkeys", "coldkeys", "axons", "active", "block_at_registration", "pruning_score", "emission", "last_update")}
-        imm = f(g("immunity_period"))
-        print("SN5LIVE block", block, "burn_tao", f(g("burn")) / 1e9, "immunity", imm, "n", n)
-        ours = [i for i in range(n) if str(cols["coldkeys"][i]) == OUR_CK]
-        out = {"block": block, "burn_tao": f(g("burn")) / 1e9, "ours": []}
-        for i in ours:
-            ax = cols["axons"][i] if i < len(cols["axons"]) else None
-            ip, port = ip_port(ax)
-            age = (block - f(cols["block_at_registration"][i])) / 7200
-            masked = ".".join(str(ip).split(".")[:2]) + ".x.x" if ip else None
-            row = {"uid": i, "hk": str(cols["hotkeys"][i]), "ip_masked": masked, "port": port,
-                   "age_days": round(age, 3), "immune_left_h": round(max(0.0, imm - (block - f(cols["block_at_registration"][i]))) * 12 / 3600, 1),
-                   "probe": probe(ip, port)}
-            out["ours"].append(row)
-            print("SN5LIVE OURS uid", i, "hk", row["hk"], "port", port, "age_d", row["age_days"], "immune_left_h", row["immune_left_h"], "probe", row["probe"])
-            print("SN5LIVE OURS ip", masked, "axon_type", type(ax).__name__)
-        if not ours:
-            print("SN5LIVE OURS none registered under our coldkey")
-        # control: probe a few other miners so a failure on ours can be told apart from a runner-side block
-        done = 0
-        for i in range(n):
-            if i in ours or done >= 4:
-                continue
-            ip, port = ip_port(cols["axons"][i] if i < len(cols["axons"]) else None)
-            if ip and port and ip != "0.0.0.0":
-                print("SN5LIVE CONTROL uid", i, "port", port, "probe", probe(ip, port)[:80])
-                done += 1
-        # pay and pruning line: $/day per UID, rank among paid UIDs, lowest pay among non-immune UIDs
+        cols = {k: (g(k) or []) for k in ("hotkeys", "coldkeys", "axons", "block_at_registration", "emission", "incentive", "dividends", "validator_permit", "last_update")}
         tempo = f(g("tempo")) or 360
-        px = f(prices.get(5)); per_day = 7200 / (tempo + 1)
-        pay = [f(cols["emission"][i]) / 1e9 * per_day * px * (usd or 0) if i < len(cols["emission"]) else 0.0 for i in range(n)]
-        age_blocks = [block - f(cols["block_at_registration"][i]) for i in range(n)]
-        nonimm = sorted(pay[i] for i in range(n) if age_blocks[i] >= imm and pay[i] > 0)
-        ranked = sorted(range(n), key=lambda i: -pay[i])
-        for i in ours:
-            print("SN5LIVE PAY uid", i, "usd_day", round(pay[i], 2), "rank", ranked.index(i) + 1, "of", n)
-        print("SN5LIVE PRUNE_LINE lowest_nonimmune_usd_day", [round(x, 2) for x in nonimm[:5]], "usd", usd, "px", px)
-        out["pay"] = {str(i): pay[i] for i in ours}
-        out["dash"] = dash({str(cols["hotkeys"][i]) for i in ours})
-        json.dump(out, open("stats/cand3/sn5_live.json", "w"))
+        per_day = 7200 / (tempo + 1)
+        px = f(prices.get(NET))
+        print("SN92 block", block, "n", n, "burn_tao", f(g("burn")) / 1e9, "immunity", f(g("immunity_period")), "tempo", tempo, "px_tao", px, "usd", usd)
+        rows = []
+        for i in range(n):
+            em = f(cols["emission"][i]) / 1e9 * per_day if i < len(cols["emission"]) else 0.0
+            inc = f(cols["incentive"][i]) if i < len(cols["incentive"]) else 0.0
+            dv = f(cols["dividends"][i]) if i < len(cols["dividends"]) else 0.0
+            vp = bool(cols["validator_permit"][i]) if i < len(cols["validator_permit"]) else False
+            ip, port = ip_port(cols["axons"][i] if i < len(cols["axons"]) else None)
+            rows.append({"uid": i, "ck": str(cols["coldkeys"][i]), "hk": str(cols["hotkeys"][i]), "alpha_day": em, "tao_day": em * px,
+                         "usd_day": em * px * (usd or 0), "inc": inc, "div": dv, "vp": vp, "ip": ip, "port": port,
+                         "age_d": round((block - f(cols["block_at_registration"][i])) / 7200, 2)})
+        miners = [r for r in rows if r["inc"] > 0]
+        tot_m = sum(r["alpha_day"] for r in miners)
+        tot_all = sum(r["alpha_day"] for r in rows)
+        print("SN92 total_alpha_day", round(tot_all, 1), "miner_alpha_day", round(tot_m, 1), "miner_tao_day", round(tot_m * px, 3), "miner_usd_day", round(tot_m * px * (usd or 0)))
+        print("SN92 paid_miners", len(miners), "coldkeys", len({r["ck"] for r in miners}))
+        with ThreadPoolExecutor(16) as ex:
+            probes = list(ex.map(lambda r: probe(r["ip"], r["port"]), miners))
+        for r, p in zip(sorted(miners, key=lambda r: -r["alpha_day"]), [probes[miners.index(r)] for r in sorted(miners, key=lambda r: -r["alpha_day"])]):
+            r["probe"] = p
+            share = r["alpha_day"] / tot_m if tot_m else 0
+            print("SN92 MINER uid", r["uid"], "ck", r["ck"][:8], "share%", round(share * 100, 2), "alpha_day", round(r["alpha_day"], 2), "tao_day", round(r["tao_day"], 3),
+                  "usd_day", round(r["usd_day"]), "age_d", r["age_d"], "port", r["port"])
+            for k, v in p.items():
+                if not v.startswith("ERR") or k == "/health":
+                    print("   ", k, v[:300].replace("\n", " "))
+        json.dump({"block": block, "px": px, "usd": usd, "burn": f(g("burn")) / 1e9, "rows": rows}, open("stats/cand3/sn92.json", "w"))
 
 
 asyncio.run(main())
