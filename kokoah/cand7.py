@@ -23,7 +23,7 @@ async def main():
             pr = await c.read("tao_usd_price"); usd = pr.get("feed_usd") or pr.get("accepted_usd")
         except Exception:
             usd = None
-        nets = sorted(int(k) for k in prices.keys() if int(k) > 0)
+        nets = [44, 114, 41, 50, 28, 35]
         print("SCAN usd", usd, "nets", len(nets))
         for net in nets:
             try:
@@ -64,6 +64,8 @@ async def main():
                  "p90_usd": round(sorted(usds)[int(len(usds) * 0.9)]) if usds else 0,
                  "new_top": [round(r["usd"]) for r in new100[:6]]}
             out.append(d)
+            for r in body[:25]:
+                print("ROW", net, r["ck"][:8], round(r["usd"]), round(r["age"], 1))
             print("SCAN", json.dumps(d))
     json.dump(out, open("stats/cand3/scan.json", "w"))
     print("SCAN RANK by new_ge100_ck")
