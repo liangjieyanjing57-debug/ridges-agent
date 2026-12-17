@@ -22,7 +22,7 @@ jobs:
         continue-on-error: true
         run: |
           UA="Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36"
-          for u in https://api.synthdata.co/validation/scores/latest https://api.synthdata.co/ https://api.synthdata.co/docs https://monitoring.synthdata.co/v1/miners/rewards/pool?from=2026-12-15\&to=2026-12-16 https://synth.mode.network/validation/scores/latest https://dashboard.synthdata.co/ https://www.synthdata.co/; do
+          for u in https://api.synthdata.co/validation/scores/latest https://api.synthdata.co/ https://api.synthdata.co/docs https://monitoring.synthdata.co/v1/miners/rewards/pool?from=2026-12-15\&to=2026-12-16 https://synth.mode.network/validation/scores/latest https://test.synth.mode.network/validation/scores/latest "https://synth.mode.network/validation/scores/historical?from=2026-12-15T00:00:00Z&to=2026-12-16T00:00:00Z&asset=BTC&time_length=86400&time_increment=300" https://www.synthdata.co/ https://dashboard.synthdata.co/; do
             a=$(curl -s -m 30 -o /tmp/o -w "%{http_code}" "$u"); b=$(curl -s -m 30 -A "$UA" -o /tmp/o2 -w "%{http_code}" "$u"); echo "PROBE $u curl=$a browserUA=$b $(head -c 100 /tmp/o2 | tr -d '\n')"; done
       - name: synth-lib
         run: |
