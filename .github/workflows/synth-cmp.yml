@@ -1,0 +1,37 @@
+# SN50: our model variants vs GBM on CRPS (no field data needed) + Synth API probes. Triggered by editing synth/CMP.
+name: synth-cmp
+on:
+  push:
+    branches: [main]
+    paths: [synth/CMP]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  cmp:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      BINANCE_API_HOST: https://data-api.binance.vision
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v5
+      - name: api probes
+        continue-on-error: true
+        run: |
+          UA="Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36"
+          for u in https://api.synthdata.co/validation/scores/latest https://api.synthdata.co/ https://api.synthdata.co/docs https://monitoring.synthdata.co/v1/miners/rewards/pool?from=2026-12-15\&to=2026-12-16 https://synth.mode.network/validation/scores/latest https://dashboard.synthdata.co/ https://www.synthdata.co/; do
+            a=$(curl -s -m 30 -o /tmp/o -w "%{http_code}" "$u"); b=$(curl -s -m 30 -A "$UA" -o /tmp/o2 -w "%{http_code}" "$u"); echo "PROBE $u curl=$a browserUA=$b $(head -c 100 /tmp/o2 | tr -d '\n')"; done
+      - name: synth-lib
+        run: |
+          git clone -q https://github.com/synthdataco/synth-lib slib
+          cd slib && git checkout -q a871252 && uv sync -q
+      - name: market data
+        working-directory: slib
+        run: |
+          for a in BTC ETH SOL XRP; do uv run synth_lib/preparation/market_data.py --asset $a --start 2026-11-28 --end 2026-12-17 2>&1 | tail -1; done
+      - name: compare
+        working-directory: slib
+        run: uv run python ../synth/crps_cmp.py 2>&1 | grep -E "^(CMP|Traceback|  File|[A-Za-z]*Error)"
