@@ -29,7 +29,7 @@ jobs:
       - name: market data
         working-directory: slib
         run: |
-          for a in BTC ETH SOL XRP; do uv run synth_lib/preparation/market_data.py --asset $a --start 2026-11-10 --end 2026-12-17 2>&1 | tail -2; done
+          for a in BTC ETH SOL XRP; do uv run synth_lib/preparation/market_data.py --asset $a --start 2026-11-01 --end 2026-12-17 2>&1 | tail -2; done
       - name: backtest
         working-directory: slib
         run: uv run python ../synth/bt.py 2>&1 | tee ../bt_log.txt | grep -E "^(BT|  rank:|--- BACKTEST|Traceback|  File|[A-Za-z]*Error)" 
