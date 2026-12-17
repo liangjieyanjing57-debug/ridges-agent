@@ -17,7 +17,7 @@ from synth_lib.backtester.orchestration import score_crps  # noqa: E402
 HERE = Path(__file__).resolve().parent
 ASSETS = ["BTC", "ETH", "SOL", "XRP"]
 END = pd.Timestamp("2026-12-16T22:00:00Z")
-FORMATS = [(86400, 300, 6, 60), (3600, 60, 4, 15)]  # time_length, increment, days, cadence_min
+FORMATS = [(86400, 300, 12, 90), (3600, 60, 8, 30)]  # time_length, increment, days, cadence_min
 
 
 def variant(path, name, **over):
@@ -32,14 +32,14 @@ def variant(path, name, **over):
 M = HERE / "modeling.py"
 MODELS = {"gbm": variant(Path("synth_lib/benchmark/scaffold/workspace/agent/modeling.py"), "gbm"),
           "base": variant(M, "base", REVERT_TAU_MIN={3600: 600.0, 86400: 1440.0})}
+T = {3600: 1440.0, 86400: 4320.0}
 GRID = {
-    "tau3d": dict(REVERT_TAU_MIN={3600: 1440.0, 86400: 4320.0}),
-    "tau0": dict(REVERT_TAU_MIN={3600: 1e-6, 86400: 1e-6}),
-    "hl_long": dict(REVERT_TAU_MIN={3600: 600.0, 86400: 1440.0}, HALFLIFE_MIN={3600: 120.0, 86400: 1440.0}),
-    "ctx20": dict(REVERT_TAU_MIN={3600: 600.0, 86400: 1440.0}, CONTEXT_DAYS=20),
-    "ctx20_tau0": dict(REVERT_TAU_MIN={3600: 1e-6, 86400: 1e-6}, CONTEXT_DAYS=20),
-    "pv30": dict(REVERT_TAU_MIN={3600: 600.0, 86400: 1440.0}, PATH_VOL_SD={3600: 0.3, 86400: 0.3}),
-    "pv45": dict(REVERT_TAU_MIN={3600: 600.0, 86400: 1440.0}, PATH_VOL_SD={3600: 0.45, 86400: 0.45}),
+    "c20_t3_p45": dict(REVERT_TAU_MIN=T, CONTEXT_DAYS=20, PATH_VOL_SD={3600: 0.45, 86400: 0.45}),
+    "c30_t3_p45": dict(REVERT_TAU_MIN=T, CONTEXT_DAYS=30, PATH_VOL_SD={3600: 0.45, 86400: 0.45}),
+    "c20_t3_p60": dict(REVERT_TAU_MIN=T, CONTEXT_DAYS=20, PATH_VOL_SD={3600: 0.6, 86400: 0.6}),
+    "c20_tinf_p45": dict(REVERT_TAU_MIN={3600: 1e9, 86400: 1e9}, CONTEXT_DAYS=20, PATH_VOL_SD={3600: 0.45, 86400: 0.45}),
+    "c20_t3_p45_hl": dict(REVERT_TAU_MIN=T, CONTEXT_DAYS=20, PATH_VOL_SD={3600: 0.45, 86400: 0.45}, HALFLIFE_MIN={3600: 90.0, 86400: 720.0}),
+    "c20_t3_p45_hs": dict(REVERT_TAU_MIN=T, CONTEXT_DAYS=20, PATH_VOL_SD={3600: 0.45, 86400: 0.45}, HALFLIFE_MIN={3600: 20.0, 86400: 120.0}),
 }
 for k, v in GRID.items():
     MODELS[k] = variant(M, k, **v)
