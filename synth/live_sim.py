@@ -1,0 +1,94 @@
+"""Drop-in replacement for synth/miner/simulations.py:generate_simulations, using our model.
+
+Keeps a per-asset cache of 1-minute closes (Binance spot for BTC/ETH/SOL/XRP, Hyperliquid for the
+rest, as the validator routes them), tops it up with only the newest candles on every call, and
+feeds the last CONTEXT_DAYS to modeling.simulate().
+"""
+from __future__ import annotations
+
+import importlib.util
+import os
+import threading
+import time
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import requests
+
+from synth.utils.helpers import convert_prices_to_time_format
+
+HERE = Path(__file__).resolve().parent
+_spec = importlib.util.spec_from_file_location("our_modeling", os.environ.get("OUR_MODELING", HERE / "modeling.py"))
+model = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(model)
+
+BINANCE = os.environ.get("BINANCE_API_HOST", "https://api.binance.com") + "/api/v3/klines"
+HL = "https://api.hyperliquid.xyz/info"
+BINANCE_MAP = {"BTC": "BTCUSDT", "ETH": "ETHUSDT", "SOL": "SOLUSDT", "XRP": "XRPUSDT"}
+HL_MAP = {"HYPE": "@107", "XAU": "xyz:GOLD", "NVDAX": "xyz:NVDA", "TSLAX": "xyz:TSLA", "AAPLX": "xyz:AAPL",
+          "GOOGLX": "xyz:GOOGL", "SP500": "xyz:SP500", "SPCX": "xyz:SPCX", "WTIOIL": "xyz:CL"}
+CACHE_DIR = Path(os.environ.get("SYNTH_CACHE", Path.home() / ".synth_cache"))
+CACHE_DIR.mkdir(parents=True, exist_ok=True)
+_locks: dict[str, threading.Lock] = {}
+
+
+def _fetch_binance(sym, start_ms, end_ms):
+    out = []
+    while start_ms < end_ms:
+        r = requests.get(BINANCE, params={"symbol": sym, "interval": "1m", "startTime": start_ms, "endTime": end_ms, "limit": 1000}, timeout=20)
+        r.raise_for_status()
+        rows = r.json()
+        if not rows:
+            break
+        out += [(int(x[0]), float(x[4])) for x in rows]
+        start_ms = int(rows[-1][0]) + 60_000
+        if len(rows) < 1000:
+            break
+    return out
+
+
+def _fetch_hl(coin, start_ms, end_ms):
+    out = []
+    while start_ms < end_ms:
+        r = requests.post(HL, json={"type": "candleSnapshot", "req": {"coin": coin, "interval": "1m", "startTime": start_ms, "endTime": end_ms}}, timeout=20)
+        r.raise_for_status()
+        rows = r.json()
+        if not rows:
+            break
+        out += [(int(x["t"]), float(x["c"])) for x in rows]
+        nxt = int(rows[-1]["t"]) + 60_000
+        if nxt <= start_ms or len(rows) < 500:
+            break
+        start_ms = nxt
+    return out
+
+
+def closes(asset: str, days: int) -> pd.Series:
+    lock = _locks.setdefault(asset, threading.Lock())
+    with lock:
+        f = CACHE_DIR / f"{asset}.parquet"
+        s = pd.read_parquet(f)["close"] if f.exists() else pd.Series(dtype=float)
+        now_ms = int(time.time() // 60 * 60_000)
+        want_from = now_ms - days * 86_400_000
+        start = max(want_from, int(s.index[-1].value // 1_000_000) + 60_000) if len(s) else want_from
+        rows = _fetch_binance(BINANCE_MAP[asset], start, now_ms) if asset in BINANCE_MAP else _fetch_hl(HL_MAP[asset], start, now_ms)
+        if rows:
+            new = pd.Series({pd.Timestamp(t, unit="ms", tz="UTC"): c for t, c in rows})
+            s = pd.concat([s, new])
+            s = s[~s.index.duplicated(keep="last")].sort_index()
+        s = s[s.index >= pd.Timestamp(want_from, unit="ms", tz="UTC")]
+        s.to_frame("close").to_parquet(f)
+        return s
+
+
+def generate_simulations(asset="BTC", start_time: str = "", time_increment=300, time_length=86400, num_simulations=1):
+    if start_time == "":
+        raise ValueError("Start time must be provided.")
+    days = int(getattr(model, "CONTEXT_DAYS", 10))
+    ctx = closes(asset, days)
+    # drop the still-open minute: only closed bars, like the backtest context
+    ctx = ctx[ctx.index < pd.Timestamp.now(tz="UTC").floor("min")]
+    out = model.simulate(asset, start_time, time_increment, time_length, num_simulations, ctx.to_frame("close"))
+    paths = np.asarray(out[2:], dtype=float)
+    return convert_prices_to_time_format(paths.tolist(), start_time, time_increment)

@@ -13,11 +13,11 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-CONTEXT_DAYS = 10
+CONTEXT_DAYS = 30
 
 HALFLIFE_MIN = {3600: 45.0, 86400: 240.0}
-REVERT_TAU_MIN = {3600: 240.0, 86400: 480.0}
-PATH_VOL_SD = {3600: 0.22, 86400: 0.18}
+REVERT_TAU_MIN = {3600: 1440.0, 86400: 4320.0}
+PATH_VOL_SD = {3600: 0.45, 86400: 0.45}
 
 
 def simulate(asset, start_time, time_increment=300, time_length=86_400, num_simulations=1000, context_prices=None):
