@@ -29,13 +29,20 @@ def variant(path, name, **over):
     return m
 
 
-MODELS = {
-    "gbm": variant(Path("synth_lib/benchmark/scaffold/workspace/agent/modeling.py"), "gbm"),
-    "ours": variant(HERE / "modeling.py", "ours"),
-    "ours_fastvol": variant(HERE / "modeling.py", "ours_fastvol", HALFLIFE_MIN={3600: 20.0, 86400: 120.0}),
-    "ours_novolmix": variant(HERE / "modeling.py", "ours_novolmix", PATH_VOL_SD={3600: 0.0, 86400: 0.0}),
-    "ours_slowrevert": variant(HERE / "modeling.py", "ours_slowrevert", REVERT_TAU_MIN={3600: 600.0, 86400: 1440.0}),
+M = HERE / "modeling.py"
+MODELS = {"gbm": variant(Path("synth_lib/benchmark/scaffold/workspace/agent/modeling.py"), "gbm"),
+          "base": variant(M, "base", REVERT_TAU_MIN={3600: 600.0, 86400: 1440.0})}
+GRID = {
+    "tau3d": dict(REVERT_TAU_MIN={3600: 1440.0, 86400: 4320.0}),
+    "tau0": dict(REVERT_TAU_MIN={3600: 1e-6, 86400: 1e-6}),
+    "hl_long": dict(REVERT_TAU_MIN={3600: 600.0, 86400: 1440.0}, HALFLIFE_MIN={3600: 120.0, 86400: 1440.0}),
+    "ctx20": dict(REVERT_TAU_MIN={3600: 600.0, 86400: 1440.0}, CONTEXT_DAYS=20),
+    "ctx20_tau0": dict(REVERT_TAU_MIN={3600: 1e-6, 86400: 1e-6}, CONTEXT_DAYS=20),
+    "pv30": dict(REVERT_TAU_MIN={3600: 600.0, 86400: 1440.0}, PATH_VOL_SD={3600: 0.3, 86400: 0.3}),
+    "pv45": dict(REVERT_TAU_MIN={3600: 600.0, 86400: 1440.0}, PATH_VOL_SD={3600: 0.45, 86400: 0.45}),
 }
+for k, v in GRID.items():
+    MODELS[k] = variant(M, k, **v)
 
 
 def main():

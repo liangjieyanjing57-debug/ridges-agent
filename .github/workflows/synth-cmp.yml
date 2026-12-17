@@ -31,7 +31,7 @@ jobs:
       - name: market data
         working-directory: slib
         run: |
-          for a in BTC ETH SOL XRP; do uv run synth_lib/preparation/market_data.py --asset $a --start 2026-11-28 --end 2026-12-17 2>&1 | tail -1; done
+          for a in BTC ETH SOL XRP; do uv run synth_lib/preparation/market_data.py --asset $a --start 2026-11-18 --end 2026-12-17 2>&1 | tail -1; done
       - name: compare
         working-directory: slib
         run: uv run python ../synth/crps_cmp.py 2>&1 | grep -E "^(CMP|Traceback|  File|[A-Za-z]*Error)"
