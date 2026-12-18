@@ -50,12 +50,18 @@ def summarise(d):
         res["chain_jpy_day"] = round(em * 20 * p50 * tao_jpy)
         res["alpha_on_hotkey_jpy"] = round(a_hk * p50 * tao_jpy)
     res["alpha_on_hotkey"] = round(a_hk, 4)
+    tot = (w.get("sn50_miner_emission_per_tempo_total") or 0) / 1e9
+    res["miner_alpha_per_day_total"] = round(tot * 20, 2)
+    if p50 and tao_jpy and tot:
+        res["jpy_day_per_1pct_weight"] = round(tot * 20 * 0.01 * p50 * tao_jpy)
     row = bx.get("bx_row") or {}
     res["bx"] = {"weight": row.get("bx_weight"), "credit_trailing": row.get("credit_trailing"), "debt": row.get("debt"),
                  "ramp": row.get("ramp"), "applied_weight": row.get("applied_weight"), "rank": bx.get("rank"),
                  "n_rows": bx.get("n_rows"), "n_weight_over_0.001": bx.get("n_weight_over_0.001"),
                  "weight_rank_14": bx.get("weight_rank_14"),
                  "as_of": (bx.get("bx_leaderboard_meta") or {}).get("data_as_of_utc")}
+    if res.get("jpy_day_per_1pct_weight") and bx.get("weight_rank_14"):
+        res["bx"]["jpy_day_at_rank_14"] = round(res["jpy_day_per_1pct_weight"] * bx["weight_rank_14"] * 100)
     res["pots"] = [{k: r.get(k) for k in ("pot", "credit_trailing", "debt", "v", "ramp", "pot_weight", "contribution",
                                           "final_weight")} for r in bx.get("pot_rows") or []]
     res["push_coverage_1h_60min"] = bx.get("push_coverage_1h_60min")

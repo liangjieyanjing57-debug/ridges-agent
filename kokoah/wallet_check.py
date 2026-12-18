@@ -74,6 +74,9 @@ async def main():
             out["p50"] = f(prices.get(50))
             mg50 = await c.read("metagraph", netuid=50)
             hks50 = [str(h) for h in mg50.get("hotkeys") or []]
+            em50 = [f(x) for x in mg50.get("emission") or []]
+            inc50 = [f(x) for x in mg50.get("incentives") or []]
+            out["sn50_miner_emission_per_tempo_total"] = sum(e for e, i_ in zip(em50, inc50) if i_ > 0)
             if SN50_HK in hks50:
                 i = hks50.index(SN50_HK)
                 out["sn50_uid"] = i
