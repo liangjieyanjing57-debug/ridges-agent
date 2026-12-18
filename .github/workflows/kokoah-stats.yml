@@ -23,6 +23,9 @@ jobs:
       - run: python kokoah/stats_fetch.py
       - run: python kokoah/wallet_check.py
         continue-on-error: true
+      - run: python kokoah/sn11_hourly.py
+        continue-on-error: true
+        timeout-minutes: 6
       - run: python kokoah/sn50_bx.py
         continue-on-error: true
       - run: python kokoah/sn33_diag.py
