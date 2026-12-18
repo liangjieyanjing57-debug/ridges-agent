@@ -1,0 +1,69 @@
+"""SN50 check for the scheduled monitor (read-only): prints one SN50CHECK line.
+
+From the newest stats/latest.tgz on the kokoah-paper-data branch (kokoah-stats workflow):
+- wallet.json (chain): our SN50 UID, age, emission per tempo, alpha accumulated on the hotkey, alpha price
+- sn50_bx.json (validator's public bucket): BX credit / debt / ramp per pot, weight and rank, push coverage
+- coingecko.json: TAO in USD and JPY
+"""
+import io
+import json
+import subprocess
+import tarfile
+
+BRANCH = "origin/kokoah-paper-data"
+NAMES = ("wallet.json", "coingecko.json", "sn50_bx.json")
+
+
+def load_latest():
+    subprocess.run(["git", "fetch", "-q", "origin", "kokoah-paper-data"], check=False)
+    raw = subprocess.run(["git", "show", f"{BRANCH}:stats/latest.tgz"], capture_output=True, check=True).stdout
+    out = {}
+    with tarfile.open(fileobj=io.BytesIO(raw), mode="r:gz") as tf:
+        for m in tf.getmembers():
+            name = m.name.split("/")[-1]
+            if name in NAMES:
+                out[name] = json.load(tf.extractfile(m))
+    return out
+
+
+def summarise(d):
+    w, cg, bx = d.get("wallet.json", {}), d.get("coingecko.json", {}), d.get("sn50_bx.json", {})
+    res = {"missing": [n for n in NAMES if n not in d]}
+    try:
+        tao_usd = float(cg["bittensor"]["usd"])
+        tao_jpy = float(cg["bittensor"]["jpy"])
+    except Exception:
+        tao_usd = w.get("tao_usd") or None
+        tao_jpy = None
+    p50 = w.get("p50")
+    res.update({"tao_usd": tao_usd, "tao_jpy": tao_jpy, "p50_tao": p50})
+    if "sn50_err" in w:
+        res["chain_err"] = w["sn50_err"]
+    res["uid"] = w.get("sn50_uid", "unknown")
+    res["age_d"] = w.get("sn50_age_d")
+    em = (w.get("sn50_emission_per_tempo") or 0) / 1e9
+    a_hk = (w.get("sn50_alpha_stake_on_hotkey") or 0) / 1e9
+    res["chain_alpha_per_day"] = round(em * 20, 4)
+    if p50 and tao_usd:
+        res["chain_usd_day"] = round(em * 20 * p50 * tao_usd, 2)
+    if p50 and tao_jpy:
+        res["chain_jpy_day"] = round(em * 20 * p50 * tao_jpy)
+        res["alpha_on_hotkey_jpy"] = round(a_hk * p50 * tao_jpy)
+    res["alpha_on_hotkey"] = round(a_hk, 4)
+    row = bx.get("bx_row") or {}
+    res["bx"] = {"weight": row.get("bx_weight"), "credit_trailing": row.get("credit_trailing"), "debt": row.get("debt"),
+                 "ramp": row.get("ramp"), "applied_weight": row.get("applied_weight"), "rank": bx.get("rank"),
+                 "n_rows": bx.get("n_rows"), "n_weight_over_0.001": bx.get("n_weight_over_0.001"),
+                 "weight_rank_14": bx.get("weight_rank_14"),
+                 "as_of": (bx.get("bx_leaderboard_meta") or {}).get("data_as_of_utc")}
+    res["pots"] = [{k: r.get(k) for k in ("pot", "credit_trailing", "debt", "v", "ramp", "pot_weight", "contribution",
+                                          "final_weight")} for r in bx.get("pot_rows") or []]
+    res["push_coverage_1h_60min"] = bx.get("push_coverage_1h_60min")
+    for k in ("bx_leaderboard_err", "pot_credit_err", "coverage_err"):
+        if k in bx:
+            res[k] = bx[k]
+    return res
+
+
+if __name__ == "__main__":
+    print("SN50CHECK", json.dumps(summarise(load_latest()), ensure_ascii=False, default=str))

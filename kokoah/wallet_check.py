@@ -8,6 +8,7 @@ import os
 SN11_HK = "5GguVFuW4rzGEEyzpGELE6MTu1TcJgZDV7RWE4b4iJHz64Em"
 SN33_HK_PREFIX = "5DhAwJbYxCrLi2zmEfJeK6UU2Yw9szUe3C3QTCguA"  # sn33a, as shown by btcli
 CK_PREFIX = "5EqJSjjCf3Pc94por5ep4sNyUCUVtuVCqkzQNLKVas"
+SN50_HK = "5DAATGdHfs3XdtiYgU15wjHnV3nBReuNn8mYGKyNJV8ELXLC"
 
 
 def f(x):
@@ -67,6 +68,25 @@ async def main():
             out["sn33_burn"] = f(await c.read("burn", netuid=33))
         except Exception as e:
             out["sn33_burn_err"] = repr(e)[:200]
+
+        # SN50 Synth: our push-miner hotkey (registered 2026-12-18 as UID 18)
+        try:
+            out["p50"] = f(prices.get(50))
+            mg50 = await c.read("metagraph", netuid=50)
+            hks50 = [str(h) for h in mg50.get("hotkeys") or []]
+            if SN50_HK in hks50:
+                i = hks50.index(SN50_HK)
+                out["sn50_uid"] = i
+                out["sn50_emission_per_tempo"] = f((mg50.get("emission") or [0] * (i + 1))[i])
+                out["sn50_incentive"] = f((mg50.get("incentives") or [0] * (i + 1))[i])
+                out["sn50_alpha_stake_on_hotkey"] = f((mg50.get("alpha_stake") or [0] * (i + 1))[i])
+                reg50 = mg50.get("block_at_registration") or []
+                if reg50:
+                    out["sn50_age_d"] = round((block - int(f(reg50[i]))) * 12 / 86400, 2)
+            else:
+                out["sn50_uid"] = None
+        except Exception as e:
+            out["sn50_err"] = repr(e)[:200]
 
         if ck:
             out["free_tao"] = f(await c.read("balance", coldkey_ss58=ck))
