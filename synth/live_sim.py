@@ -23,7 +23,7 @@ _spec = importlib.util.spec_from_file_location("our_modeling", os.environ.get("O
 model = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(model)
 
-BINANCE = os.environ.get("BINANCE_API_HOST", "https://api.binance.com") + "/api/v3/klines"
+BINANCE = os.environ.get("BINANCE_API_HOST", "https://data-api.binance.vision") + "/api/v3/klines"
 HL = "https://api.hyperliquid.xyz/info"
 BINANCE_MAP = {"BTC": "BTCUSDT", "ETH": "ETHUSDT", "SOL": "SOLUSDT", "XRP": "XRPUSDT"}
 HL_MAP = {"HYPE": "@107", "XAU": "xyz:GOLD", "NVDAX": "xyz:NVDA", "TSLAX": "xyz:TSLA", "AAPLX": "xyz:AAPL",
@@ -67,8 +67,8 @@ def _fetch_hl(coin, start_ms, end_ms):
 def closes(asset: str, days: int) -> pd.Series:
     lock = _locks.setdefault(asset, threading.Lock())
     with lock:
-        f = CACHE_DIR / f"{asset}.parquet"
-        s = pd.read_parquet(f)["close"] if f.exists() else pd.Series(dtype=float)
+        f = CACHE_DIR / f"{asset}.pkl"
+        s = pd.read_pickle(f) if f.exists() else pd.Series(dtype=float)
         now_ms = int(time.time() // 60 * 60_000)
         want_from = now_ms - days * 86_400_000
         start = max(want_from, int(s.index[-1].value // 1_000_000) + 60_000) if len(s) else want_from
@@ -78,7 +78,7 @@ def closes(asset: str, days: int) -> pd.Series:
             s = pd.concat([s, new])
             s = s[~s.index.duplicated(keep="last")].sort_index()
         s = s[s.index >= pd.Timestamp(want_from, unit="ms", tz="UTC")]
-        s.to_frame("close").to_parquet(f)
+        s.to_pickle(f)
         return s
 
 
