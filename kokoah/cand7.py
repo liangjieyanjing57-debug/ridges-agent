@@ -1,55 +1,23 @@
-"""SN50: recently registered miners — do they get queried (incentive > 0), and how long did it take?"""
+"""SN50: raw axon entries for top earners vs ours; how many miners publish an IP; earners without IP."""
 import asyncio, ipaddress
-
 def f(x):
-    try:
-        return float(getattr(x, "tao", x) or 0)
+    try: return float(getattr(x, "tao", x) or 0)
     except Exception:
-        try:
-            return float(str(x))
-        except Exception:
-            return 0.0
-
-def ipstr(ax):
-    ip = ax.get("ip") if isinstance(ax, dict) else getattr(ax, "ip", None)
-    try:
-        s = str(ipaddress.ip_address(int(ip)))
-        return ".".join(s.split(".")[:2]) + ".x.x"
-    except Exception:
-        return str(ip)
-
-async def snap(c, block=None):
-    kw = {"netuid": 50}
-    if block:
-        kw["block"] = block
-    m = await c.read("metagraph", **kw)
-    g = m.get
-    return {k: (g(k) or []) for k in ("hotkeys", "coldkeys", "block_at_registration", "emission", "incentives", "axons", "validator_permit")} | {"block": f(g("block"))}
-
+        try: return float(str(x))
+        except Exception: return 0.0
 async def main():
     import bittensor as bt
     async with bt.Client("finney") as c:
-        prices = await c.read("alpha_prices")
-        pr = await c.read("tao_usd_price"); usd = pr.get("feed_usd") or pr.get("accepted_usd") or 0
-        px = f(prices.get(50)); per_day = 7200 / 361
-        now = await snap(c)
-        B = now["block"]
-        young = [i for i in range(len(now["hotkeys"])) if (B - f(now["block_at_registration"][i])) / 7200 < 12 and not now["validator_permit"][i]]
-        print("SN50 now block", B, "young(<12d) miners", len(young), "usd", usd)
-        hist = {}
-        for hours in (6, 12, 24, 48, 72, 120):
-            try:
-                hist[hours] = await asyncio.wait_for(snap(c, int(B - hours * 300)), 90)
-            except Exception as e:
-                print("SN50 hist fail", hours, repr(e)[:120])
-        for i in sorted(young, key=lambda i: f(now["block_at_registration"][i])):
-            age = (B - f(now["block_at_registration"][i])) / 7200
-            usd_day = f(now["emission"][i]) / 1e9 * per_day * px * usd
-            hk = str(now["hotkeys"][i])
-            trail = []
-            for hours, s in sorted(hist.items()):
-                same = i < len(s["hotkeys"]) and str(s["hotkeys"][i]) == hk
-                trail.append(f"{hours}h:{'-' if not same else round(f(s['emission'][i]) / 1e9 * per_day * px * usd, 1)}")
-            print(f"SN50 YOUNG uid {i} hk {hk[:6]} ck {str(now['coldkeys'][i])[:6]} age_d {age:.2f} usd_day {usd_day:.1f} ip {ipstr(now['axons'][i])} | ago: {' '.join(trail)}")
-
+        m = await c.read("metagraph", netuid=50); g = m.get
+        ax, em, vp = g("axons") or [], g("emission") or [], g("validator_permit") or []
+        for i in (18, 118, 113, 132, 33, 1, 0, 5):
+            print("SN50 RAW", i, ax[i] if i < len(ax) else None, "em", em[i] if i < len(em) else None)
+        served = [i for i in range(len(ax)) if isinstance(ax[i], dict) and ax[i].get("ip") not in (0, "0", None)]
+        earners = sorted(range(len(em)), key=lambda i: -f(em[i]))[:25]
+        print("SN50 served_count", len(served), "of", len(ax))
+        print("SN50 top25 earners served?", [(i, i in served) for i in earners])
+        try:
+            ai = await c.read("axon_info", netuid=50, uid=118); print("SN50 axon_info 118", ai)
+        except Exception as e:
+            print("SN50 axon_info err", repr(e)[:150])
 asyncio.run(main())
