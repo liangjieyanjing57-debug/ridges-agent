@@ -12,6 +12,13 @@ SN50_HK = "5DAATGdHfs3XdtiYgU15wjHnV3nBReuNn8mYGKyNJV8ELXLC"
 
 
 def f(x):
+    # bittensor 11 Balance: .tao raises on alpha balances and str() uses the subnet's own symbol,
+    # so read .amount (the number in the balance's own currency) first.
+    if hasattr(x, "rao") and hasattr(x, "netuid"):
+        try:
+            return float(x.amount)
+        except Exception:
+            pass
     try:
         return float(getattr(x, "tao", x) or 0)
     except Exception:
