@@ -38,6 +38,9 @@ grep -q "^import bittensor as bt" synth/miner/simulations.py || sed -i '1i impor
 PYTHONPATH=. .venv/bin/python - <<'PY'
 import time, numpy as np, datetime as dt
 from synth.miner.simulations import generate_simulations
+from synth.miner import live_sim
+for a in ("BTC","ETH","SOL","XRP","HYPE","XAU","NVDAX","TSLAX","AAPLX","GOOGLX","SP500","SPCX","WTIOIL"):
+    t = time.time(); s = live_sim.closes(a, int(live_sim.model.CONTEXT_DAYS)); print(f"CACHE {a}: {len(s)} minutes up to {s.index[-1] if len(s) else None} in {time.time()-t:.1f}s")
 st = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(minutes=1)).replace(second=0, microsecond=0).isoformat()
 for a, ti, tl in (("BTC", 300, 86400), ("HYPE", 60, 3600), ("SP500", 300, 86400)):
     t = time.time(); out = generate_simulations(asset=a, start_time=st, time_increment=ti, time_length=tl, num_simulations=1000)
