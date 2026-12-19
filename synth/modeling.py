@@ -19,11 +19,16 @@ CONTEXT_DAYS = 30
 # mean excess log score vs the field median -0.0238 (old) -> -0.0003 (rank ~51 of 223 keys).
 HALFLIFE_MIN = {3600: 90.0, 86400: 240.0}
 REVERT_TAU_MIN = {3600: 1440.0, 86400: 4320.0}
-PATH_VOL_SD = {3600: 0.2, 86400: 0.45}
+PATH_VOL_SD = {3600: 0.2, 86400: 0.2}
 MINUTE_SEASON = {3600: True, 86400: True}  # minute-of-hour volatility profile on top of hour-of-day
-DOW_SEASON = {}                # time_length -> True: separate hour-of-day profiles for weekdays and weekends (UTC)
+DOW_SEASON = {86400: True}     # time_length -> True: separate hour-of-day profiles for weekdays and weekends (UTC)
 TWO_SPEED = {3600: (10.0, 20.0, 240.0)}  # time_length -> (short halflife, decay tau, long halflife) in minutes
-HSCALE = {3600: [(0, 1.05), (5, 1.05), (15, 0.9), (30, 0.9), (60, 0.95), (70, 0.95)]}  # dispersion scale by horizon
+HSCALE = {3600: [(0, 1.05), (5, 1.05), (15, 0.9), (30, 0.9), (60, 0.95), (70, 0.95)],  # dispersion scale by horizon
+          86400: [(0, 0.9), (5, 0.9), (30, 1.0), (180, 0.9), (1440, 0.9), (1460, 0.9)]}
+EQ_24H = {"XAU", "SP500", "NVDAX", "GOOGLX", "TSLAX", "AAPLX", "WTIOIL", "SPCX"}
+HSCALE_EQ_24H = [(0, 0.9), (5, 0.9), (30, 1.0), (1460, 1.0)]
+# 24h settings from synth/bx_backtest24.py (2026-12-13..17): 24h_crypto excess -0.0039 -> +0.0142 (rank ~45 -> ~2 of 212),
+# 24h_eq -0.0746 -> about -0.002 (rank ~135 -> ~50 of 199); the weekday/weekend season is most of the eq gain.
 
 
 def _ewma(x, hl):
@@ -97,7 +102,7 @@ def simulate(asset, start_time, time_increment=300, time_length=86_400, num_simu
         shocks = draws * step_sig[None, :] * pv
     cum = np.concatenate([np.zeros((num_simulations, 1)), np.cumsum(shocks, axis=1)], axis=1)
     cum = cum[:, d:] - cum[:, [d]]
-    hs = HSCALE.get(time_length)
+    hs = HSCALE_EQ_24H if (time_length == 86400 and asset in EQ_24H) else HSCALE.get(time_length)
     if hs:
         m, sc = zip(*hs)
         cum = cum * np.interp(np.arange(cum.shape[1]), m, sc)[None, :]
