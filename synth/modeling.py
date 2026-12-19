@@ -34,6 +34,35 @@ HSCALE_EQ_24H_WEEKEND = [(0, 0.8), (5, 0.8), (30, 0.8), (180, 0.6), (1460, 0.6)]
 # 24h_eq -0.0746 -> about -0.002 (rank ~135 -> ~50 of 199); the weekday/weekend season is most of the eq gain.
 
 
+# US market holidays behave like weekends for the equity-type assets (synth/holiday_check.py on public px1m:
+# Thanksgiving 2026-11-26 1-minute variance 0.09-0.43 of a normal weekday for AAPL/GOOGL/NVDA/SP500/SPCX/TSLA,
+# weekends 0.06-0.25). Christmas and New Year's Day are full closures (CME too); early closes from 18:00 UTC.
+CLOSED_DAYS = ("2026-11-26", "2026-12-25", "2027-01-01")
+EARLY_CLOSE_UTC = {"2026-11-27": 18, "2026-12-24": 18}
+_EPOCH = pd.Timestamp("1970-01-01", tz="UTC")
+
+
+def _dayno(d):
+    return int((pd.Timestamp(d, tz="UTC") - _EPOCH) // pd.Timedelta(days=1))
+
+
+_CLOSED_NO = np.array([_dayno(d) for d in CLOSED_DAYS])
+_EARLY_NO = {_dayno(d): h for d, h in EARLY_CLOSE_UTC.items()}
+
+
+def _closed(dti, asset):
+    """True where the market behind the asset is shut: UTC Sat/Sun, plus US holidays for the equity-type assets."""
+    dti = pd.DatetimeIndex(dti)
+    m = np.asarray(dti.dayofweek) >= 5
+    if asset in EQ_24H:
+        days = np.asarray((dti - _EPOCH) // pd.Timedelta(days=1))
+        m = m | np.isin(days, _CLOSED_NO)
+        hrs = np.asarray(dti.hour)
+        for dn, hr in _EARLY_NO.items():
+            m = m | ((days == dn) & (hrs >= hr))
+    return m
+
+
 def _ewma(x, hl):
     alpha = 1 - 0.5 ** (1 / hl)
     w = (1 - alpha) ** np.arange(len(x))[::-1]
@@ -68,7 +97,7 @@ def simulate(asset, start_time, time_increment=300, time_length=86_400, num_simu
     else:
         di = pd.DatetimeIndex(idx)
         dow = bool(DOW_SEASON.get(time_length, False))
-        hours = np.asarray(di.hour) + (24 * (np.asarray(di.dayofweek) >= 5) if dow else 0)
+        hours = np.asarray(di.hour) + (24 * _closed(di, asset) if dow else 0)
         mins = np.asarray(di.minute)
         sq = lr ** 2
         overall = sq.mean() + 1e-18
@@ -97,7 +126,7 @@ def simulate(asset, start_time, time_increment=300, time_length=86_400, num_simu
         resid = np.clip(z, -12, 12)
         resid = resid / (resid.std() + 1e-12)
         fut = last_ts + pd.to_timedelta(t, unit="min")
-        fh = np.asarray(fut.hour) + (24 * (np.asarray(fut.dayofweek) >= 5) if dow else 0)
+        fh = np.asarray(fut.hour) + (24 * _closed(fut, asset) if dow else 0)
         step_sig = np.sqrt(overall * season[fh] * ms[np.asarray(fut.minute)] * var_level)
         draws = resid[rng.integers(0, resid.size, size=(num_simulations, n_steps_min))]
         pv = np.exp(rng.normal(0, PATH_VOL_SD.get(time_length, 0.2), size=(num_simulations, 1)))
@@ -108,7 +137,7 @@ def simulate(asset, start_time, time_increment=300, time_length=86_400, num_simu
     mm = np.arange(cum.shape[1])
     if time_length == 86400 and asset in EQ_24H:
         tt = start + pd.to_timedelta(mm, unit="min")
-        we = (np.asarray(tt.dayofweek) >= 5).astype(float)
+        we = _closed(tt, asset).astype(float)
         f = np.empty_like(we)
         f[0] = we[0]
         f[1:] = np.cumsum(we[1:]) / mm[1:]
