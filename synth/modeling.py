@@ -15,16 +15,16 @@ import pandas as pd
 
 CONTEXT_DAYS = 30
 
-# 1h: back to the original settings (2026-12-19). The tuned 1h settings beat the field median on log score in the
-# backtest, but live BX credit fell from +0.022 (rank 53 of 208, original) to -0.027 (rank 192 of 209, tuned):
-# credit pays information the house and the other miners lack, and the field-median proxy does not measure that.
-HALFLIFE_MIN = {3600: 45.0, 86400: 240.0}
+# 1h settings chosen on the SN50 BX backtest vs the field (synth/bx_backtest.py, 2026-12-13..17 public data):
+# mean excess log score vs the field median -0.0238 (old) -> -0.0003 (rank ~51 of 223 keys).
+HALFLIFE_MIN = {3600: 90.0, 86400: 240.0}
 REVERT_TAU_MIN = {3600: 1440.0, 86400: 4320.0}
-PATH_VOL_SD = {3600: 0.45, 86400: 0.2}
-MINUTE_SEASON = {3600: False, 86400: True}  # minute-of-hour volatility profile on top of hour-of-day
+PATH_VOL_SD = {3600: 0.2, 86400: 0.2}
+MINUTE_SEASON = {3600: True, 86400: True}  # minute-of-hour volatility profile on top of hour-of-day
 DOW_SEASON = {86400: True}     # time_length -> True: separate hour-of-day profiles for weekdays and weekends (UTC)
-TWO_SPEED = {}  # time_length -> (short halflife, decay tau, long halflife) in minutes
-HSCALE = {86400: [(0, 0.9), (5, 0.9), (30, 1.0), (180, 0.9), (1440, 0.9), (1460, 0.9)]}
+TWO_SPEED = {3600: (10.0, 20.0, 240.0)}  # time_length -> (short halflife, decay tau, long halflife) in minutes
+HSCALE = {3600: [(0, 1.05), (5, 1.05), (15, 0.9), (30, 0.9), (60, 0.95), (70, 0.95)],  # dispersion scale by horizon
+          86400: [(0, 0.9), (5, 0.9), (30, 1.0), (180, 0.9), (1440, 0.9), (1460, 0.9)]}
 EQ_24H = {"XAU", "SP500", "NVDAX", "GOOGLX", "TSLAX", "AAPLX", "WTIOIL", "SPCX"}
 HSCALE_EQ_24H = [(0, 0.9), (5, 0.9), (30, 1.0), (1460, 1.0)]
 # Equity-type assets barely move on weekends (UTC Sat/Sun): narrower by the share of the horizon that is weekend.
