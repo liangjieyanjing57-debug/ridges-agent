@@ -18,49 +18,83 @@ CONTEXT_DAYS = 30
 HALFLIFE_MIN = {3600: 45.0, 86400: 240.0}
 REVERT_TAU_MIN = {3600: 1440.0, 86400: 4320.0}
 PATH_VOL_SD = {3600: 0.45, 86400: 0.45}
+MINUTE_SEASON = False          # minute-of-hour volatility profile on top of hour-of-day
+TWO_SPEED = {}                 # time_length -> (short halflife, decay tau, long halflife) in minutes
+HSCALE = {}                    # time_length -> [(minute, scale), ...]: dispersion scale by horizon (interpolated)
+
+
+def _ewma(x, hl):
+    alpha = 1 - 0.5 ** (1 / hl)
+    w = (1 - alpha) ** np.arange(len(x))[::-1]
+    return float(np.sum(w * x) / np.sum(w))
 
 
 def simulate(asset, start_time, time_increment=300, time_length=86_400, num_simulations=1000, context_prices=None,
              extra_steps=0, seed=None):
+    """Paths start at the scored price P(T) (close of the candle opening at T): step t of the simulation is the
+    1-minute return of the candle opening at last_context_minute + t, so the scored candles T+1..T+h are modelled
+    with their own time-of-day volatility."""
     rng = np.random.default_rng(abs(hash((asset, str(start_time)))) % (2**32) if seed is None else seed)
     close = context_prices["close"] if isinstance(context_prices, pd.DataFrame) else context_prices
     close = close.ffill().dropna()
     last = float(close.iloc[-1])
+    start = pd.Timestamp(start_time)
+    if start.tzinfo is None:
+        start = start.tz_localize("UTC")
+    last_ts = pd.Timestamp(close.index[-1])
+    if last_ts.tzinfo is None:
+        last_ts = last_ts.tz_localize("UTC")
+    d = int(np.clip((start - last_ts).total_seconds() // 60, 0, 10))
     lr = np.diff(np.log(close.to_numpy(dtype=float)))
     idx = close.index[1:]
     ok = np.isfinite(lr)
     lr, idx = lr[ok], idx[ok]
-    n_steps_min = time_length // 60 + extra_steps
+    n_out = time_length // 60 + extra_steps
+    n_steps_min = n_out + d
+    t = np.arange(1, n_steps_min + 1)
     if lr.size < 600:
-        sig = 5e-4
-        shocks = rng.standard_normal((num_simulations, n_steps_min)) * sig
+        shocks = rng.standard_normal((num_simulations, n_steps_min)) * 5e-4
     else:
-        hours = np.asarray(pd.DatetimeIndex(idx).hour)
+        di = pd.DatetimeIndex(idx)
+        hours = np.asarray(di.hour)
+        mins = np.asarray(di.minute)
         sq = lr ** 2
         overall = sq.mean() + 1e-18
         season = np.array([sq[hours == h].mean() / overall if np.any(hours == h) else 1.0 for h in range(24)])
         season = np.clip(season, 0.2, 5.0)
-        z = lr / np.sqrt(overall * season[hours])
-        # EWMA level of de-seasonalised variance (in units of `overall`)
+        base_var = overall * season[hours]
+        ms = np.ones(60)
+        if MINUTE_SEASON:
+            r = sq / base_var
+            ms = np.array([r[mins == m].mean() if np.any(mins == m) else 1.0 for m in range(60)])
+            ms = np.clip(ms / ms.mean(), 0.3, 4.0)
+        z = lr / np.sqrt(base_var * ms[mins])
         hl = HALFLIFE_MIN.get(time_length, 120.0)
-        alpha = 1 - 0.5 ** (1 / hl)
-        w = (1 - alpha) ** np.arange(len(z))[::-1]
-        cur = float(np.sum(w * z ** 2) / np.sum(w))
-        cur = float(np.clip(cur, 0.25, 6.0))
-        # standardised residuals for bootstrap (winsorised a little)
+        tau = REVERT_TAU_MIN.get(time_length, 360.0)
+        ts = TWO_SPEED.get(time_length)
+        if ts:
+            short = float(np.clip(_ewma(z ** 2, ts[0]), 0.25, 6.0))
+            long_ = float(np.clip(_ewma(z ** 2, ts[2]), 0.25, 6.0))
+            mid = 1.0 + (long_ - 1.0) * np.exp(-t / tau)
+            var_level = mid + (short - long_) * np.exp(-t / ts[1])
+            var_level = np.maximum(var_level, 0.1)
+        else:
+            cur = float(np.clip(_ewma(z ** 2, hl), 0.25, 6.0))
+            var_level = 1.0 + (cur - 1.0) * np.exp(-t / tau)
         resid = np.clip(z, -12, 12)
         resid = resid / (resid.std() + 1e-12)
-        tau = REVERT_TAU_MIN.get(time_length, 360.0)
-        t = np.arange(1, n_steps_min + 1)
-        var_level = 1.0 + (cur - 1.0) * np.exp(-t / tau)
-        start = pd.Timestamp(start_time)
-        fut_hours = ((start.hour * 60 + start.minute + t) // 60) % 24
-        step_sig = np.sqrt(overall * season[fut_hours] * var_level)
+        fut = last_ts + pd.to_timedelta(t, unit="min")
+        step_sig = np.sqrt(overall * season[np.asarray(fut.hour)] * ms[np.asarray(fut.minute)] * var_level)
         draws = resid[rng.integers(0, resid.size, size=(num_simulations, n_steps_min))]
         pv = np.exp(rng.normal(0, PATH_VOL_SD.get(time_length, 0.2), size=(num_simulations, 1)))
         pv = pv / np.sqrt(np.mean(pv ** 2))
         shocks = draws * step_sig[None, :] * pv
     cum = np.concatenate([np.zeros((num_simulations, 1)), np.cumsum(shocks, axis=1)], axis=1)
+    cum = cum[:, d:] - cum[:, [d]]
+    hs = HSCALE.get(time_length)
+    if hs:
+        m, sc = zip(*hs)
+        cum = cum * np.interp(np.arange(cum.shape[1]), m, sc)[None, :]
     k = time_increment // 60
     cum = cum[:, ::k]
     paths = last * np.exp(cum)

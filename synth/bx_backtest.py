@@ -24,11 +24,11 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import modeling  # noqa: E402
 
 B = "https://sn50-validator-test-450480.s3.us-east-2.amazonaws.com/v1/"
-DAYS = os.environ.get("BX_DAYS", ",".join(f"2026-12-{d:02d}" for d in range(10, 18))).split(",")
+DAYS = os.environ.get("BX_DAYS", ",".join(f"2026-12-{d:02d}" for d in range(13, 18))).split(",")
 BIN = os.environ.get("BINANCE_API_HOST", "https://data-api.binance.vision")
 H = [5, 15, 30, 60]
 EDGES = np.arange(-6.0, 6.0001, 0.4)
-SCALES = [0.7, 0.8, 0.9, 1.0, 1.1, 1.25]
+SCALES = [0.85, 0.9, 0.95, 1.0, 1.05, 1.1, 1.2]
 OUR_UID = 18
 pd.set_option("display.width", 250)
 pd.set_option("display.max_columns", 30)
@@ -172,7 +172,9 @@ for a, s in closes.items():
     print("closes", a, len(s), datetime.fromtimestamp(int(s.index[0]), timezone.utc), datetime.fromtimestamp(int(s.index[-1]), timezone.utc))
 
 ours = []  # (variant, asset, T, h, ls)
-PARAMS = [(hl, pv) for hl in (20.0, 45.0, 90.0) for pv in (0.2, 0.45, 0.7)]
+VOLS = {"hl90": None, "ts15-30-180": (15.0, 30.0, 180.0), "ts10-20-240": (10.0, 20.0, 240.0)}
+PARAMS = [(ms, vn, pv) for ms in (False, True) for vn in VOLS for pv in (0.0, 0.2)]
+modeling.HALFLIFE_MIN[3600] = 90.0
 for (a, T), zz in sorted(zr.items()):
     if a not in closes:
         continue
@@ -183,30 +185,41 @@ for (a, T), zz in sorted(zr.items()):
     ctx.index = pd.to_datetime(ctx.index, unit="s", utc=True)
     sgm = sig[(a, T)]
     ks = kstar[(a, T)]
-    for hl, pv in PARAMS:
-        modeling.HALFLIFE_MIN[3600] = hl
+    for ms, vn, pv in PARAMS:
+        modeling.MINUTE_SEASON = ms
+        modeling.TWO_SPEED = {3600: VOLS[vn]} if VOLS[vn] else {}
         modeling.PATH_VOL_SD[3600] = pv
         out = modeling.simulate(a, datetime.fromtimestamp(T, timezone.utc).isoformat(), 60, 3600, 1000, ctx,
                                 extra_steps=5, seed=T % (2**31))
         lp = np.log(np.array(out[2:]))
         for hi, h in enumerate(H):
             sd = sgm * np.sqrt(h / 60)
-            r_base = lp[:, h] - lp[:, 0]
+            r_base = lp[:, h] - lp[:, 0]  # paths start at P(T); step j = candle T+j
             for sc in SCALES:
                 c = np.bincount(kbin(r_base * sc / sd), minlength=32)
-                ours.append((f"hl{int(hl)}_pv{pv}_s{sc}", a, T, h, float(np.log((c[ks[hi]] + 0.5) / 1016.0))))
+                ours.append((f"{'ms' if ms else 'hs'}_{vn}_pv{pv}|{sc}", a, T, h, float(np.log((c[ks[hi]] + 0.5) / 1016.0))))
 O = pd.DataFrame(ours, columns=["var", "asset", "T", "h", "ls"])
 O = O.join(med_row, on=["asset", "T", "h"])
 O["ex"] = O["ls"] - O["med"]
 print("\n=== our model: mean excess vs field median (nats/row-horizon)")
-BASE = "hl45_pv0.45_s1.0"
-tab = O.groupby("var")["ex"].mean().sort_values(ascending=False)
-print("best 8 variants:", tab.head(8).round(4).to_dict())
-print("base", round(float(tab[BASE]), 4))
-for v in tab.head(3).index:
-    print(v, "by h", O[O["var"] == v].groupby("h")["ex"].mean().round(4).to_dict(), "by asset", O[O["var"] == v].groupby("asset")["ex"].mean().round(4).to_dict())
-print("base (s1.0) by h:", O[O["var"] == BASE].groupby("h")["ex"].mean().round(4).to_dict())
-print("base (s1.0) by asset:", O[O["var"] == BASE].groupby("asset")["ex"].mean().round(4).to_dict())
+O["model"] = O["var"].str.split("|").str[0]
+O["sc"] = O["var"].str.split("|").str[1].astype(float)
+g = O.groupby(["model", "h", "sc"])["ex"].mean().reset_index()
+rows = []
+for mdl, gm in g.groupby("model"):
+    s1 = gm[gm["sc"] == 1.0].set_index("h")["ex"]
+    bh = gm.loc[gm.groupby("h")["ex"].idxmax()].set_index("h")
+    rows.append((mdl, float(s1.mean()), float(bh["ex"].mean()), {int(h): float(x) for h, x in bh["sc"].items()},
+                 {int(h): round(float(x), 4) for h, x in bh["ex"].items()}))
+rows.sort(key=lambda r: -r[2])
+print("model | excess at scale 1 | excess with best scale per horizon | best scales | by h")
+for r in rows:
+    print(f"  {r[0]:24s} {r[1]:+.4f}  {r[2]:+.4f}  {r[3]}  {r[4]}")
+best_model = rows[0][0]
+bsc = rows[0][3]
+OB = O[(O["model"] == best_model) & (O.apply(lambda x: x["sc"] == bsc[int(x["h"])], axis=1))]
+print("best by asset:", OB.groupby("asset")["ex"].mean().round(4).to_dict())
+tab = pd.Series({rows[0][0]: rows[0][2]})
 rank_base = (per["ex"] > float(tab.iloc[0])).sum()
 print(f"our best variant would rank about {rank_base + 1} of {len(per)} keys by mean excess")
 live = F[F["uid"] == OUR_UID]
