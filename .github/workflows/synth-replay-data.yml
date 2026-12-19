@@ -24,12 +24,13 @@ jobs:
           set -a; . synth/REPLAY; set +a
           python synth/replay_data.py
           du -sh replay_data; ls replay_data/counts | head -40
-      - name: publish to branch replay-data
+      - name: publish to branch replay-data-<pot>
         env:
           TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          set -a; . synth/REPLAY; set +a
           cd replay_data
-          git init -q -b replay-data
+          git init -q -b "replay-data-${POT}"
           git config user.email "actions@github.com"; git config user.name "replay-data"
           git add -A && git commit -qm "replay data $(date -u +%FT%TZ)"
-          git push -qf "https://x-access-token:${TOKEN}@github.com/${{ github.repository }}" replay-data
+          git push -qf "https://x-access-token:${TOKEN}@github.com/${{ github.repository }}" "replay-data-${POT}"
