@@ -27,6 +27,9 @@ HSCALE = {3600: [(0, 1.05), (5, 1.05), (15, 0.9), (30, 0.9), (60, 0.95), (70, 0.
           86400: [(0, 0.9), (5, 0.9), (30, 1.0), (180, 0.9), (1440, 0.9), (1460, 0.9)]}
 EQ_24H = {"XAU", "SP500", "NVDAX", "GOOGLX", "TSLAX", "AAPLX", "WTIOIL", "SPCX"}
 HSCALE_EQ_24H = [(0, 0.9), (5, 0.9), (30, 1.0), (1460, 1.0)]
+# Equity-type assets barely move on weekends (UTC Sat/Sun): narrower by the share of the horizon that is weekend.
+# synth/bx_eq3.py (2026-12-11..17): 24h_eq weekend rows -0.103 -> +0.017, all rows -0.033 -> +0.004 (rank ~109 -> ~39 of 202).
+HSCALE_EQ_24H_WEEKEND = [(0, 0.8), (5, 0.8), (30, 0.8), (180, 0.6), (1460, 0.6)]
 # 24h settings from synth/bx_backtest24.py (2026-12-13..17): 24h_crypto excess -0.0039 -> +0.0142 (rank ~45 -> ~2 of 212),
 # 24h_eq -0.0746 -> about -0.002 (rank ~135 -> ~50 of 199); the weekday/weekend season is most of the eq gain.
 
@@ -102,10 +105,19 @@ def simulate(asset, start_time, time_increment=300, time_length=86_400, num_simu
         shocks = draws * step_sig[None, :] * pv
     cum = np.concatenate([np.zeros((num_simulations, 1)), np.cumsum(shocks, axis=1)], axis=1)
     cum = cum[:, d:] - cum[:, [d]]
-    hs = HSCALE_EQ_24H if (time_length == 86400 and asset in EQ_24H) else HSCALE.get(time_length)
-    if hs:
-        m, sc = zip(*hs)
-        cum = cum * np.interp(np.arange(cum.shape[1]), m, sc)[None, :]
+    mm = np.arange(cum.shape[1])
+    if time_length == 86400 and asset in EQ_24H:
+        tt = start + pd.to_timedelta(mm, unit="min")
+        we = (np.asarray(tt.dayofweek) >= 5).astype(float)
+        f = np.empty_like(we)
+        f[0] = we[0]
+        f[1:] = np.cumsum(we[1:]) / mm[1:]
+        m_wd, s_wd = zip(*HSCALE_EQ_24H)
+        m_we, s_we = zip(*HSCALE_EQ_24H_WEEKEND)
+        cum = cum * (f * np.interp(mm, m_we, s_we) + (1 - f) * np.interp(mm, m_wd, s_wd))[None, :]
+    elif HSCALE.get(time_length):
+        m, sc = zip(*HSCALE[time_length])
+        cum = cum * np.interp(mm, m, sc)[None, :]
     k = time_increment // 60
     cum = cum[:, ::k]
     paths = last * np.exp(cum)
