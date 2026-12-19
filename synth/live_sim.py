@@ -64,6 +64,30 @@ def _fetch_hl(coin, start_ms, end_ms):
     return out
 
 
+PX1M_URL = "https://sn50-validator-test-450480.s3.us-east-2.amazonaws.com/v1/bx_pot_credit/px1m.parquet"
+_px1m = {"df": None, "tried": 0.0}
+
+
+def _px1m_history(asset):
+    """Older Hyperliquid 1-minute closes from the SN50 scorer's public file (Hyperliquid serves only 5000 candles)."""
+    if _px1m["df"] is None and time.time() - _px1m["tried"] > 3600:
+        _px1m["tried"] = time.time()
+        try:
+            import io
+            r = requests.get(PX1M_URL, timeout=60)
+            r.raise_for_status()
+            _px1m["df"] = pd.read_parquet(io.BytesIO(r.content))
+        except Exception as e:
+            print(f"px1m backfill unavailable: {e!r}"[:200], flush=True)
+    df = _px1m["df"]
+    if df is None:
+        return pd.Series(dtype=float)
+    g = df[df["asset"] == asset]
+    ts = g["minute_ts"].astype("int64")
+    ts = ts // 1000 if len(ts) and ts.median() > 1e11 else ts
+    return pd.Series(g["close"].astype(float).to_numpy(), index=pd.to_datetime(ts.to_numpy(), unit="s", utc=True)).sort_index()
+
+
 def closes(asset: str, days: int) -> pd.Series:
     lock = _locks.setdefault(asset, threading.Lock())
     with lock:
@@ -77,7 +101,15 @@ def closes(asset: str, days: int) -> pd.Series:
             new = pd.Series({pd.Timestamp(t, unit="ms", tz="UTC"): c for t, c in rows})
             s = pd.concat([s, new])
             s = s[~s.index.duplicated(keep="last")].sort_index()
-        s = s[s.index >= pd.Timestamp(want_from, unit="ms", tz="UTC")]
+        w0 = pd.Timestamp(want_from, unit="ms", tz="UTC")
+        if asset not in BINANCE_MAP and len(s) and s.index[0] > w0 + pd.Timedelta(days=2):
+            h = _px1m_history(asset)
+            h = h[(h.index >= w0) & (h.index < s.index[0])]
+            if len(h) > 1000:
+                h = h * (float(s.iloc[0]) / float(h.iloc[-1]))  # level-match at the junction (no fake jump)
+                s = pd.concat([h, s]).sort_index()
+                s = s[~s.index.duplicated(keep="last")]
+        s = s[s.index >= w0]
         s.to_pickle(f)
         return s
 
