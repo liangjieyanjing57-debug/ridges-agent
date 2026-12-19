@@ -20,8 +20,9 @@ REVERT_TAU_MIN = {3600: 1440.0, 86400: 4320.0}
 PATH_VOL_SD = {3600: 0.45, 86400: 0.45}
 
 
-def simulate(asset, start_time, time_increment=300, time_length=86_400, num_simulations=1000, context_prices=None):
-    rng = np.random.default_rng(abs(hash((asset, str(start_time)))) % (2**32))
+def simulate(asset, start_time, time_increment=300, time_length=86_400, num_simulations=1000, context_prices=None,
+             extra_steps=0, seed=None):
+    rng = np.random.default_rng(abs(hash((asset, str(start_time)))) % (2**32) if seed is None else seed)
     close = context_prices["close"] if isinstance(context_prices, pd.DataFrame) else context_prices
     close = close.ffill().dropna()
     last = float(close.iloc[-1])
@@ -29,7 +30,7 @@ def simulate(asset, start_time, time_increment=300, time_length=86_400, num_simu
     idx = close.index[1:]
     ok = np.isfinite(lr)
     lr, idx = lr[ok], idx[ok]
-    n_steps_min = time_length // 60
+    n_steps_min = time_length // 60 + extra_steps
     if lr.size < 600:
         sig = 5e-4
         shocks = rng.standard_normal((num_simulations, n_steps_min)) * sig
