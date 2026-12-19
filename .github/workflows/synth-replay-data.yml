@@ -1,0 +1,31 @@
+# Public SN50 data for an offline BX block replay (our scoring runs elsewhere). Triggered by editing synth/REPLAY.
+name: synth-replay-data
+on:
+  push:
+    branches: [main]
+    paths: [synth/REPLAY]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  data:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q pandas pyarrow
+      - name: fetch
+        run: |
+          set -a; . synth/REPLAY; set +a
+          python synth/replay_data.py
+          du -sh replay_data; ls replay_data/counts | head -40
+      - uses: actions/upload-artifact@v4
+        with:
+          name: replay-data
+          path: replay_data
+          retention-days: 3
