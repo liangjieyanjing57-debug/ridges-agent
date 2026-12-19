@@ -24,7 +24,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import modeling  # noqa: E402
 
 B = "https://sn50-validator-test-450480.s3.us-east-2.amazonaws.com/v1/"
-DAYS = os.environ.get("BX_DAYS", "2026-12-16,2026-12-17").split(",")
+DAYS = os.environ.get("BX_DAYS", ",".join(f"2026-12-{d:02d}" for d in range(10, 18))).split(",")
 BIN = os.environ.get("BINANCE_API_HOST", "https://data-api.binance.vision")
 H = [5, 15, 30, 60]
 EDGES = np.arange(-6.0, 6.0001, 0.4)
@@ -92,19 +92,28 @@ print("rounds", len(rounds), "with realised z", len(zr))
 kstar = {k: kbin(np.array(v)) for k, v in zr.items()}
 
 cols = [[f"h{h}_b{b:02d}" for b in range(32)] for h in H]
-recs = []
-M = {hi: cnt[cols[hi]].to_numpy(dtype=float) for hi in range(4)}
+CEN = np.concatenate([[-6.2], (EDGES[:-1] + EDGES[1:]) / 2, [6.2]])
+keyT = list(zip(cnt["asset"], cnt["T"]))
+has = np.array([k in kstar for k in keyT])
+cnt = cnt[has].reset_index(drop=True)
+keyT = [k for k, h_ in zip(keyT, has) if h_]
+KS = np.array([kstar[k] for k in keyT])
+ZR = np.array([zr[k] for k in keyT])
 nn = cnt["n"].to_numpy(dtype=float)
-for i, (a, T, u) in enumerate(zip(cnt["asset"], cnt["T"], cnt["uid"])):
-    ks = kstar.get((a, T))
-    if ks is None:
-        continue
-    for hi in range(4):
-        recs.append((u, a, T, H[hi], np.log((M[hi][i, ks[hi]] + 0.5) / (nn[i] + 16.0))))
-F = pd.DataFrame(recs, columns=["uid", "asset", "T", "h", "ls"])
+parts = []
+for hi, h in enumerate(H):
+    Mh = cnt[cols[hi]].to_numpy(dtype=float)
+    ls = np.log((Mh[np.arange(len(Mh)), KS[:, hi]] + 0.5) / (nn + 16.0))
+    pr = Mh / Mh.sum(1, keepdims=True)
+    mu = pr @ CEN
+    sd = np.sqrt(np.maximum(pr @ CEN ** 2 - mu ** 2, 1e-9))
+    parts.append(pd.DataFrame({"uid": cnt["uid"].to_numpy(), "asset": cnt["asset"].to_numpy(), "T": cnt["T"].to_numpy(),
+                               "h": h, "ls": ls, "mu": mu, "sd": sd, "z": ZR[:, hi]}))
+F = pd.concat(parts, ignore_index=True)
 F["med"] = F.groupby(["asset", "T", "h"])["ls"].transform("median")
 F["ex"] = F["ls"] - F["med"]
 med_row = F.groupby(["asset", "T", "h"])["med"].first()
+print("realised z RMS by h:", F.drop_duplicates(["asset", "T", "h"]).groupby("h")["z"].apply(lambda x: float(np.sqrt((x.clip(-6.2, 6.2) ** 2).mean()))).round(3).to_dict())
 
 # top earners now (pot 1h weight) for reference
 try:
@@ -122,6 +131,12 @@ print("top-weight keys (1h pot):", [(u, round(float(per["ex"].get(u, np.nan)), 4
 for grp in ("h", "asset"):
     t = F[F["uid"].isin(per.head(10).index)].groupby(grp)["ex"].mean().round(4).to_dict()
     print(f"top-10 keys excess by {grp}:", t)
+
+T10 = F[F["uid"].isin(per.head(10).index)]
+ALL = F[F["uid"].isin(per.index)]
+for nm, G in (("top10", T10), ("all", ALL)):
+    cc = G.groupby("h").apply(lambda g: float(np.corrcoef(g["mu"], g["z"])[0, 1])).round(3).to_dict()
+    print(f"{nm}: corr(forecast centre, realised z) by h {cc}; mean forecast sd by h {G.groupby('h')['sd'].mean().round(3).to_dict()}")
 
 # ---------- our model on the same rounds ----------
 SYM = {"BTC": "BTCUSDT", "ETH": "ETHUSDT", "SOL": "SOLUSDT", "XRP": "XRPUSDT"}
@@ -157,6 +172,7 @@ for a, s in closes.items():
     print("closes", a, len(s), datetime.fromtimestamp(int(s.index[0]), timezone.utc), datetime.fromtimestamp(int(s.index[-1]), timezone.utc))
 
 ours = []  # (variant, asset, T, h, ls)
+PARAMS = [(hl, pv) for hl in (20.0, 45.0, 90.0) for pv in (0.2, 0.45, 0.7)]
 for (a, T), zz in sorted(zr.items()):
     if a not in closes:
         continue
@@ -165,37 +181,33 @@ for (a, T), zz in sorted(zr.items()):
     if len(ctx) < 1000:
         continue
     ctx.index = pd.to_datetime(ctx.index, unit="s", utc=True)
-    out = modeling.simulate(a, datetime.fromtimestamp(T, timezone.utc).isoformat(), 60, 3600, 1000, ctx,
-                            extra_steps=5, seed=T % (2**31))
-    paths = np.array(out[2:])  # 1000 x 66, index i = open minute T-3+i
-    lp = np.log(paths)
     sgm = sig[(a, T)]
     ks = kstar[(a, T)]
-    for hi, h in enumerate(H):
-        sd = sgm * np.sqrt(h / 60)
-        r_base = lp[:, h] - lp[:, 0]
-        variants = {f"s{sc}": r_base * sc for sc in SCALES}
-        if a == "HYPE":
-            m0 = np.median(lp[:, 1:6], axis=1)
-            variants["hlmed"] = np.median(lp[:, h + 1:h + 6], axis=1) - m0
-            for sc in (0.8, 0.9):
-                variants[f"hlmed_s{sc}"] = variants["hlmed"] * sc
-        for name, r in variants.items():
-            c = np.bincount(kbin(r / sd), minlength=32)
-            ours.append((name, a, T, h, float(np.log((c[ks[hi]] + 0.5) / 1016.0))))
+    for hl, pv in PARAMS:
+        modeling.HALFLIFE_MIN[3600] = hl
+        modeling.PATH_VOL_SD[3600] = pv
+        out = modeling.simulate(a, datetime.fromtimestamp(T, timezone.utc).isoformat(), 60, 3600, 1000, ctx,
+                                extra_steps=5, seed=T % (2**31))
+        lp = np.log(np.array(out[2:]))
+        for hi, h in enumerate(H):
+            sd = sgm * np.sqrt(h / 60)
+            r_base = lp[:, h] - lp[:, 0]
+            for sc in SCALES:
+                c = np.bincount(kbin(r_base * sc / sd), minlength=32)
+                ours.append((f"hl{int(hl)}_pv{pv}_s{sc}", a, T, h, float(np.log((c[ks[hi]] + 0.5) / 1016.0))))
 O = pd.DataFrame(ours, columns=["var", "asset", "T", "h", "ls"])
 O = O.join(med_row, on=["asset", "T", "h"])
 O["ex"] = O["ls"] - O["med"]
 print("\n=== our model: mean excess vs field median (nats/row-horizon)")
-print(O.groupby("var")["ex"].mean().round(4).to_dict())
-print("base (s1.0) by h:", O[O["var"] == "s1.0"].groupby("h")["ex"].mean().round(4).to_dict())
-print("base (s1.0) by asset:", O[O["var"] == "s1.0"].groupby("asset")["ex"].mean().round(4).to_dict())
-best = O.groupby(["asset", "h", "var"])["ex"].mean().reset_index()
-print("best scale per asset/h:")
-for (a, h), g in best.groupby(["asset", "h"]):
-    g = g.sort_values("ex", ascending=False)
-    print(f"  {a:5s} h{h:<3d} best {g.iloc[0]['var']:10s} {g.iloc[0]['ex']:+.4f}  base {float(g[g['var'] == 's1.0']['ex'].iloc[0]):+.4f}")
-rank_base = (per["ex"] > O[O["var"] == "s1.0"]["ex"].mean()).sum()
-print(f"our base would rank about {rank_base + 1} of {len(per)} keys by mean excess")
+BASE = "hl45_pv0.45_s1.0"
+tab = O.groupby("var")["ex"].mean().sort_values(ascending=False)
+print("best 8 variants:", tab.head(8).round(4).to_dict())
+print("base", round(float(tab[BASE]), 4))
+for v in tab.head(3).index:
+    print(v, "by h", O[O["var"] == v].groupby("h")["ex"].mean().round(4).to_dict(), "by asset", O[O["var"] == v].groupby("asset")["ex"].mean().round(4).to_dict())
+print("base (s1.0) by h:", O[O["var"] == BASE].groupby("h")["ex"].mean().round(4).to_dict())
+print("base (s1.0) by asset:", O[O["var"] == BASE].groupby("asset")["ex"].mean().round(4).to_dict())
+rank_base = (per["ex"] > float(tab.iloc[0])).sum()
+print(f"our best variant would rank about {rank_base + 1} of {len(per)} keys by mean excess")
 live = F[F["uid"] == OUR_UID]
 print("our live rows in these days:", len(live))
