@@ -10,7 +10,7 @@ permissions:
 jobs:
   bx:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 120
     env:
       BINANCE_API_HOST: https://data-api.binance.vision
     steps:
@@ -21,4 +21,4 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -q numpy pandas pyarrow
-      - run: python synth/bx_backtest.py
+      - run: python "synth/$(head -1 synth/BX_SCRIPT 2>/dev/null || echo bx_backtest.py)"

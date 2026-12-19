@@ -20,7 +20,8 @@ CONTEXT_DAYS = 30
 HALFLIFE_MIN = {3600: 90.0, 86400: 240.0}
 REVERT_TAU_MIN = {3600: 1440.0, 86400: 4320.0}
 PATH_VOL_SD = {3600: 0.2, 86400: 0.45}
-MINUTE_SEASON = True           # minute-of-hour volatility profile on top of hour-of-day
+MINUTE_SEASON = {3600: True, 86400: True}  # minute-of-hour volatility profile on top of hour-of-day
+DOW_SEASON = {}                # time_length -> True: separate hour-of-day profiles for weekdays and weekends (UTC)
 TWO_SPEED = {3600: (10.0, 20.0, 240.0)}  # time_length -> (short halflife, decay tau, long halflife) in minutes
 HSCALE = {3600: [(0, 1.05), (5, 1.05), (15, 0.9), (30, 0.9), (60, 0.95), (70, 0.95)]}  # dispersion scale by horizon
 
@@ -58,15 +59,17 @@ def simulate(asset, start_time, time_increment=300, time_length=86_400, num_simu
         shocks = rng.standard_normal((num_simulations, n_steps_min)) * 5e-4
     else:
         di = pd.DatetimeIndex(idx)
-        hours = np.asarray(di.hour)
+        dow = bool(DOW_SEASON.get(time_length, False))
+        hours = np.asarray(di.hour) + (24 * (np.asarray(di.dayofweek) >= 5) if dow else 0)
         mins = np.asarray(di.minute)
         sq = lr ** 2
         overall = sq.mean() + 1e-18
-        season = np.array([sq[hours == h].mean() / overall if np.any(hours == h) else 1.0 for h in range(24)])
-        season = np.clip(season, 0.2, 5.0)
+        nb = 48 if dow else 24
+        season = np.array([sq[hours == h].mean() / overall if np.sum(hours == h) > 30 else 1.0 for h in range(nb)])
+        season = np.clip(season, 0.05 if dow else 0.2, 5.0)
         base_var = overall * season[hours]
         ms = np.ones(60)
-        if MINUTE_SEASON:
+        if MINUTE_SEASON.get(time_length, False) if isinstance(MINUTE_SEASON, dict) else MINUTE_SEASON:
             r = sq / base_var
             ms = np.array([r[mins == m].mean() if np.any(mins == m) else 1.0 for m in range(60)])
             ms = np.clip(ms / ms.mean(), 0.3, 4.0)
@@ -86,7 +89,8 @@ def simulate(asset, start_time, time_increment=300, time_length=86_400, num_simu
         resid = np.clip(z, -12, 12)
         resid = resid / (resid.std() + 1e-12)
         fut = last_ts + pd.to_timedelta(t, unit="min")
-        step_sig = np.sqrt(overall * season[np.asarray(fut.hour)] * ms[np.asarray(fut.minute)] * var_level)
+        fh = np.asarray(fut.hour) + (24 * (np.asarray(fut.dayofweek) >= 5) if dow else 0)
+        step_sig = np.sqrt(overall * season[fh] * ms[np.asarray(fut.minute)] * var_level)
         draws = resid[rng.integers(0, resid.size, size=(num_simulations, n_steps_min))]
         pv = np.exp(rng.normal(0, PATH_VOL_SD.get(time_length, 0.2), size=(num_simulations, 1)))
         pv = pv / np.sqrt(np.mean(pv ** 2))
