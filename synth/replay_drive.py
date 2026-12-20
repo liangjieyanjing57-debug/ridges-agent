@@ -152,6 +152,11 @@ if a.variant != "none":
             import ivsig
             M.IV_GAP = ivsig.TableGap(os.path.join(a.model_dir, "data", "iv_sig.parquet"))
             M.IV_ADJ_24H = {"k": M.IV_PROFILE, "K": v, "mu": "roll" if k == "iv" else 0.0, "alt": 0.8, "clip": 1.0}
+        elif k == "iv1h":                   # implied-vol adjustment of the 1h crypto variance, flat weight v
+            import ivsig
+            if M.IV_GAP is None:
+                M.IV_GAP = ivsig.TableGap(os.path.join(a.model_dir, "data", "iv_sig.parquet"))
+            M.IV_ADJ_1H = {"k": [(0, 1.0), (70, 1.0)], "K": v, "mu": "roll", "alt": 0.8, "clip": 1.0, "clip_lo": 0.4}
         elif k == "c24h":                   # original 24h crypto settings, dispersion v at 180 min and 24 h
             M.HSCALE_C24 = [(0, 1.0), (30, 1.0), (180, v), (1460, v)]
         elif k == "lo":                     # asymmetric clip of the implied-vol term (max narrowing)

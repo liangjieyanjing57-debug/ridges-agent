@@ -1,17 +1,82 @@
 [
 {
-"pot": "24h_crypto",
-"block": "2026-12-03T00:00:00Z",
-"variants": "dep"
+"pot": "1h",
+"block": "2026-12-10T12:00:00Z",
+"variants": "dep dep+iv1h=0.3 dep+iv1h=0.6"
 },
 {
-"pot": "24h_crypto",
-"block": "2026-12-05T12:00:00Z",
-"variants": "dep"
+"pot": "1h",
+"block": "2026-12-11T00:00:00Z",
+"variants": "dep dep+iv1h=0.3 dep+iv1h=0.6"
 },
 {
-"pot": "24h_crypto",
+"pot": "1h",
+"block": "2026-12-11T12:00:00Z",
+"variants": "dep dep+iv1h=0.3 dep+iv1h=0.6"
+},
+{
+"pot": "1h",
+"block": "2026-12-12T00:00:00Z",
+"variants": "dep dep+iv1h=0.3 dep+iv1h=0.6"
+},
+{
+"pot": "1h",
+"block": "2026-12-12T12:00:00Z",
+"variants": "dep dep+iv1h=0.3 dep+iv1h=0.6"
+},
+{
+"pot": "1h",
+"block": "2026-12-13T00:00:00Z",
+"variants": "dep dep+iv1h=0.3 dep+iv1h=0.6"
+},
+{
+"pot": "1h",
+"block": "2026-12-13T12:00:00Z",
+"variants": "dep dep+iv1h=0.3 dep+iv1h=0.6"
+},
+{
+"pot": "1h",
+"block": "2026-12-14T00:00:00Z",
+"variants": "dep dep+iv1h=0.3 dep+iv1h=0.6"
+},
+{
+"pot": "1h",
+"block": "2026-12-14T12:00:00Z",
+"variants": "dep dep+iv1h=0.3 dep+iv1h=0.6"
+},
+{
+"pot": "1h",
+"block": "2026-12-15T00:00:00Z",
+"variants": "dep dep+iv1h=0.3 dep+iv1h=0.6"
+},
+{
+"pot": "1h",
+"block": "2026-12-15T12:00:00Z",
+"variants": "dep dep+iv1h=0.3 dep+iv1h=0.6"
+},
+{
+"pot": "1h",
+"block": "2026-12-16T00:00:00Z",
+"variants": "dep dep+iv1h=0.3 dep+iv1h=0.6"
+},
+{
+"pot": "1h",
 "block": "2026-12-16T12:00:00Z",
-"variants": "dep"
+"variants": "dep dep+iv1h=0.3 dep+iv1h=0.6"
+},
+{
+"pot": "1h",
+"block": "2026-12-17T00:00:00Z",
+"variants": "dep dep+iv1h=0.3 dep+iv1h=0.6"
+},
+{
+"pot": "1h",
+"block": "2026-12-17T12:00:00Z",
+"variants": "dep dep+iv1h=0.3 dep+iv1h=0.6"
+},
+{
+"pot": "1h",
+"block": "2026-12-18T00:00:00Z",
+"variants": "dep dep+iv1h=0.3 dep+iv1h=0.6"
 }
 ]
