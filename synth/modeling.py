@@ -51,6 +51,11 @@ HSCALE_C24 = [(0, 1.0), (30, 1.0), (180, 0.9), (1460, 0.9)]   # dispersion scale
 # S is high by construction: quiet realized vol, options pricing Monday). Official replay, 29 blocks 2026-12-04..18
 # (1h pot), against the 1h model without the signal: +5.84 nats, better in 14 blocks, worse in 8, worst block -0.18;
 # flat 0.3: +1.79 (worst -0.13); flat 0.6: +4.96 (worst -0.70). Most of the gain is 2026-12-15..17.
+# Skew of the 24h crypto forecasts (research; off). SKEW_GAP(asset, start) -> rrz, the Deribit 25-delta-ish risk
+# reversal (put wing IV - call wing IV) standardized against its last 5 days; SKEW_24H: {"const": skewness added
+# everywhere, "K": skewness per unit of -rrz, "cap": max |skewness|, "k": [(minute, weight)...]}.
+SKEW_GAP = None
+SKEW_24H = None
 IV_ADJ_1H = {"k": [(0, 1.0), (70, 1.0)], "K": 0.6, "K_we": 0.3, "mu": "roll", "alt": 0.8, "clip": 1.0, "clip_lo": 0.4}
 HSCALE_EQ_24H = [(0, 0.9), (5, 0.9), (30, 1.0), (1460, 1.0)]
 # Equity-type assets barely move on weekends (UTC Sat/Sun): narrower by the share of the horizon that is weekend.
@@ -248,6 +253,28 @@ def _simulate(asset, start_time, time_increment=300, time_length=86_400, num_sim
                     kw = ivcfg["K_we"]
                 kk = float(kw) * np.interp(mm, km, kv)
                 cum = cum * np.exp(0.5 * kk * x)[None, :]
+    skcfg = SKEW_24H if time_length == 86400 else None
+    if asset not in EQ_24H and skcfg:
+        gam = float(skcfg.get("const", 0.0))
+        if skcfg.get("K") and SKEW_GAP is not None:
+            try:
+                zr = SKEW_GAP(asset, start)
+            except Exception:
+                zr = None
+            if zr is not None and np.isfinite(zr):
+                gam -= float(skcfg["K"]) * float(np.clip(zr, -3.0, 3.0))
+        cap = float(skcfg.get("cap", 0.6))
+        gam = float(np.clip(gam, -cap, cap))
+        if gam != 0.0:   # Cornish-Fisher style monotone transform per horizon: x + g/6 * (x^2/s - s)
+            km, kv = zip(*skcfg.get("k", [(0, 1.0), (1460, 1.0)]))
+            lam = (gam / 6.0) * np.interp(mm, km, kv)
+            mu0, sd = cum.mean(axis=0), cum.std(axis=0)
+            sd = np.where(sd > 0, sd, np.nan)
+            new = cum + np.nan_to_num(lam[None, :] * (cum ** 2 / sd[None, :] - sd[None, :]))
+            sd1 = new.std(axis=0)   # keep each horizon's mean and spread: only the shape changes
+            cum = np.where(np.isfinite(sd) & (sd1 > 0),
+                           mu0[None, :] + (new - new.mean(axis=0)[None, :]) * np.nan_to_num(sd / np.where(sd1 > 0, sd1, 1.0))[None, :],
+                           cum)
     k = time_increment // 60
     cum = cum[:, ::k]
     paths = last * np.exp(cum)

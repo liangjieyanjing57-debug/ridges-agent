@@ -212,3 +212,23 @@ class LiveGap:
         src = "ETH" if asset == "ETH" else "BTC"
         s = self._s(src)
         return None if s is None else (s, self.mu(src))
+
+
+class SkewTable:
+    """Replay lookup: rrz (standardized risk reversal) of the source coin at the last hour <= start (within 3 h)."""
+
+    def __init__(self, path):
+        self.t = pd.read_parquet(path)
+        if "T" in self.t.columns:
+            self.t = self.t.set_index("T")
+        self.t.index = pd.DatetimeIndex(self.t.index)
+
+    def __call__(self, asset, start):
+        src = "ETH" if asset == "ETH" else "BTC"
+        T = pd.Timestamp(start)
+        T = T.tz_localize("UTC") if T.tzinfo is None else T
+        i = self.t.index.searchsorted(T - pd.Timedelta(minutes=5), "right") - 1
+        if i < 0 or (T - self.t.index[i]) > pd.Timedelta(hours=3):
+            return None
+        v = self.t.iloc[i].get(f"rrz_{src}")
+        return float(v) if v is not None and np.isfinite(v) else None

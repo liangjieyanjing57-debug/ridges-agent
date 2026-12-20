@@ -165,6 +165,11 @@ if a.variant != "none":
                 M.IV_GAP = ivsig.TableGap(os.path.join(a.model_dir, "data", "iv_sig.parquet"))
             M.IV_ADJ_1H = {"k": [(0, 1.0), (70, 1.0)], "K": v, "K_we": 0.3, "mu": "roll", "alt": 0.8, "clip": 1.0,
                            "clip_lo": 0.4}
+        elif k in ("sk", "skrr"):           # 24h crypto skew: sk = constant skewness, skrr = weight on -rrz (options)
+            import ivsig
+            M.SKEW_24H = {**(M.SKEW_24H or {"cap": 0.45}), ("const" if k == "sk" else "K"): v}
+            if k == "skrr" and M.SKEW_GAP is None:
+                M.SKEW_GAP = ivsig.SkewTable(os.path.join(a.model_dir, "data", "skew_sig.parquet"))
         elif k == "c24h":                   # original 24h crypto settings, dispersion v at 180 min and 24 h
             M.HSCALE_C24 = [(0, 1.0), (30, 1.0), (180, v), (1460, v)]
         elif k == "lo":                     # asymmetric clip of the implied-vol term (max narrowing)
