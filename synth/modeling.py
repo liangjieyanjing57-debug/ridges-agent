@@ -32,6 +32,10 @@ FEAT_SHORT = {3600: True}  # time_length -> (short halflife, decay tau, long hal
 HSCALE = {3600: [(0, 1.05), (5, 1.05), (15, 0.9), (30, 0.9), (60, 0.95), (70, 0.95)],  # dispersion scale by horizon
           86400: [(0, 0.9), (5, 0.9), (30, 1.0), (180, 0.9), (1440, 0.9), (1460, 0.9)]}
 EQ_24H = {"XAU", "SP500", "NVDAX", "GOOGLX", "TSLAX", "AAPLX", "WTIOIL", "SPCX"}
+# 24h crypto (BTC ETH SOL XRP HYPE) back on the original 24h settings (no weekday/weekend or minute profile, path vol
+# 0.45, no horizon scale). Official replay, 13 blocks 2026-12-12..18: original -0.09 in total, the tuned settings -5.45
+# (last of 189 on the 2026-12-16 12:00Z block with -7.84; tuned won 7 of 13 blocks but lost big on Dec 16-17).
+CRYPTO_24H_ORIGINAL = True
 HSCALE_EQ_24H = [(0, 0.9), (5, 0.9), (30, 1.0), (1460, 1.0)]
 # Equity-type assets barely move on weekends (UTC Sat/Sun): narrower by the share of the horizon that is weekend.
 # synth/bx_eq3.py (2026-12-11..17): 24h_eq weekend rows -0.103 -> +0.017, all rows -0.033 -> +0.004 (rank ~109 -> ~39 of 202).
@@ -132,7 +136,8 @@ def simulate(asset, start_time, time_increment=300, time_length=86_400, num_simu
         shocks = rng.standard_normal((num_simulations, n_steps_min)) * 5e-4
     else:
         di = pd.DatetimeIndex(idx)
-        dow = bool(DOW_SEASON.get(time_length, False))
+        c24 = CRYPTO_24H_ORIGINAL and time_length == 86400 and asset not in EQ_24H
+        dow = bool(DOW_SEASON.get(time_length, False)) and not c24
         hours = np.asarray(di.hour) + (24 * _closed(di, asset) if dow else 0)
         mins = np.asarray(di.minute)
         sq = lr ** 2
@@ -142,7 +147,7 @@ def simulate(asset, start_time, time_increment=300, time_length=86_400, num_simu
         season = np.clip(season, 0.05 if dow else 0.2, 5.0)
         base_var = overall * season[hours]
         ms = np.ones(60)
-        if MINUTE_SEASON.get(time_length, False) if isinstance(MINUTE_SEASON, dict) else MINUTE_SEASON:
+        if (MINUTE_SEASON.get(time_length, False) if isinstance(MINUTE_SEASON, dict) else MINUTE_SEASON) and not c24:
             r = sq / base_var
             ms = np.array([r[mins == m].mean() if np.any(mins == m) else 1.0 for m in range(60)])
             ms = np.clip(ms / ms.mean(), 0.3, 4.0)
@@ -169,7 +174,7 @@ def simulate(asset, start_time, time_increment=300, time_length=86_400, num_simu
         fh = np.asarray(fut.hour) + (24 * _closed(fut, asset) if dow else 0)
         step_sig = np.sqrt(overall * season[fh] * ms[np.asarray(fut.minute)] * var_level)
         draws = resid[rng.integers(0, resid.size, size=(num_simulations, n_steps_min))]
-        pv = np.exp(rng.normal(0, PATH_VOL_SD.get(time_length, 0.2), size=(num_simulations, 1)))
+        pv = np.exp(rng.normal(0, 0.45 if c24 else PATH_VOL_SD.get(time_length, 0.2), size=(num_simulations, 1)))
         pv = pv / np.sqrt(np.mean(pv ** 2))
         shocks = draws * step_sig[None, :] * pv
     cum = np.concatenate([np.zeros((num_simulations, 1)), np.cumsum(shocks, axis=1)], axis=1)
@@ -184,7 +189,7 @@ def simulate(asset, start_time, time_increment=300, time_length=86_400, num_simu
         m_wd, s_wd = zip(*HSCALE_EQ_24H)
         m_we, s_we = zip(*HSCALE_EQ_24H_WEEKEND)
         cum = cum * (f * np.interp(mm, m_we, s_we) + (1 - f) * np.interp(mm, m_wd, s_wd))[None, :]
-    elif HSCALE.get(time_length):
+    elif HSCALE.get(time_length) and not (CRYPTO_24H_ORIGINAL and time_length == 86400):
         m, sc = zip(*HSCALE[time_length])
         cum = cum * np.interp(mm, m, sc)[None, :]
     k = time_increment // 60
