@@ -88,6 +88,10 @@ if a.variant != "none":
         M.HALFLIFE_MIN[3600] = 90.0; M.PATH_VOL_SD[3600] = 0.2; M.MINUTE_SEASON = {3600: True, 86400: True}
         M.TWO_SPEED = {3600: (10.0, 20.0, 240.0)}
         M.HSCALE = dict(M.HSCALE); M.HSCALE[3600] = [(0, 1.05), (5, 1.05), (15, 0.9), (30, 0.9), (60, 0.95), (70, 0.95)]
+    elif a.variant == "tuned_h5n":          # tuned 1h, but 5-minute horizon at 0.95 instead of 1.05 (we are wider than the field there)
+        M.HALFLIFE_MIN[3600] = 90.0; M.PATH_VOL_SD[3600] = 0.2; M.MINUTE_SEASON = {3600: True, 86400: True}
+        M.TWO_SPEED = {3600: (10.0, 20.0, 240.0)}
+        M.HSCALE = dict(M.HSCALE); M.HSCALE[3600] = [(0, 0.95), (5, 0.95), (15, 0.9), (30, 0.9), (60, 0.95), (70, 0.95)]
     elif a.variant == "cur":                # deployed settings as they are in modeling.py
         pass
     elif a.variant == "cur_pv45":           # deployed, but fatter path-vol mixing for 24h (0.45)
