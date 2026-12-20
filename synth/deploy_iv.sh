@@ -26,7 +26,8 @@ done
 
 echo "== 2/5 backup current files to $BK"
 mkdir -p "$BK"
-for f in modeling.py live_sim.py; do cp -p "$D/$f" "$BK/$f"; done
+if [ -f "$BK/modeling.py" ]; then echo "backup already there (kept: it holds the files from before the first run)"
+else for f in modeling.py live_sim.py; do cp -p "$D/$f" "$BK/$f"; done; fi
 
 restore() {
   echo "!! check failed - restoring the previous files (service not restarted)"
