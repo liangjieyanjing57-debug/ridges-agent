@@ -162,7 +162,9 @@ def _iv_setup():
         sp = importlib.util.spec_from_file_location("our_ivsig", HERE / "ivsig.py")
         iv = importlib.util.module_from_spec(sp)
         sp.loader.exec_module(iv)
-        model.IV_GAP = iv.LiveGap(lambda ccy: closes(ccy, 6), seed_path=HERE / "iv_hist_seed.json")
+        # same days as the 24h context: closes() trims its cache to the days asked for
+        model.IV_GAP = iv.LiveGap(lambda ccy: closes(ccy, int(getattr(model, "CONTEXT_DAYS", 30))),
+                                  seed_path=HERE / "iv_hist_seed.json")
     except Exception as e:
         print(f"ivsig setup failed: {type(e).__name__}: {e}", flush=True)
 

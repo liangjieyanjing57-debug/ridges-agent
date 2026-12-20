@@ -157,12 +157,14 @@ class LiveGap:
         except Exception:
             pass
 
-    def _trades(self, ccy, t0, t1):
-        rows, start = [], t0
+    def _trades(self, ccy, t0, t1, budget_s=8.0):
+        rows, start, t_start = [], t0, time.monotonic()
         for _ in range(20):
+            if time.monotonic() - t_start > budget_s:
+                raise TimeoutError("deribit fetch over budget")
             u = f"{self.API}?currency={ccy}&kind=option&start_timestamp={start}&end_timestamp={t1}&count=1000&sorting=asc"
             req = urllib.request.Request(u, headers={"User-Agent": "sn50-miner/1"})
-            with urllib.request.urlopen(req, timeout=10) as r:
+            with urllib.request.urlopen(req, timeout=4) as r:
                 res = json.loads(r.read())["result"]
             tr = res.get("trades", [])
             rows += [(x["timestamp"], x["instrument_name"], x.get("iv"), x.get("index_price"), x.get("amount"),
