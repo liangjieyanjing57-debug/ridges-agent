@@ -13,7 +13,7 @@ import re
 import time
 import urllib.request
 
-ALWAYS = {11: ["trajectoryRL/trajectoryRL"], 50: ["mode-network/synth-subnet", "synthdataco/synth-subnet"]}
+ALWAYS = {11: ["trajectoryRL/trajectoryRL", "hanlinai/trajrl-provider", "hanlinai/trajrl"], 50: ["mode-network/synth-subnet", "synthdataco/synth-subnet"]}
 EXCLUDED = {3, 5, 7, 33, 58, 114}
 DAYS = 14
 MAX_CANDIDATES = 20
