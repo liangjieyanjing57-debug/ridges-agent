@@ -105,6 +105,38 @@ def bn_premium(sym, days):
     return df
 
 
+def bn_closes(sym, t0, t1):
+    host = os.environ.get("BINANCE_API_HOST", "https://data-api.binance.vision")
+    rows, start = [], t0
+    while start < t1:
+        r = json.loads(get(f"{host}/api/v3/klines?symbol={sym}&interval=1m&startTime={start}&endTime={t1 - 1}&limit=1000"))
+        if not r:
+            break
+        rows += [(int(x[0]) // 1000, float(x[4])) for x in r]
+        start = int(r[-1][0]) + 60_000
+        time.sleep(0.05)
+    c = pd.Series([x[1] for x in rows], index=pd.to_datetime([x[0] for x in rows], unit="s", utc=True)).sort_index()
+    c = c[~c.index.duplicated()]
+    print(sym, "binance 1m closes", len(c), c.index[0], c.index[-1], flush=True)
+    return c
+
+
+def build_iv_table(s, t0, t1):
+    import sys
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import ivsig
+    cl, tr = {}, {}
+    for c in ("BTC", "ETH"):
+        cl[c] = bn_closes(f"{c}USDT", t0 - 6 * 86_400_000, t1).asfreq("1min").ffill()
+        cl[c].rename("close").to_frame().reset_index(names="T").to_parquet(f"{OUT}/bn_close_{c}.parquet")
+        tr[c] = pd.read_parquet(f"{OUT}/deribit_opt_{c}.parquet")
+    end = min(cl["BTC"].index[-1], cl["ETH"].index[-1]).floor("5min")
+    t = ivsig.build_table(tr, cl, pd.Timestamp(s) + pd.Timedelta(days=1), end.tz_localize(None))
+    t.reset_index().to_parquet(f"{OUT}/iv_sig.parquet", index=False)
+    print("iv table", t.shape, t.index[0], t.index[-1], flush=True)
+    print(t.describe().round(3).to_string(), flush=True)
+
+
 def main():
     s, e = os.environ["START"], os.environ["END"]
     t0, t1 = ms(s), ms(e) + 86_400_000
@@ -125,6 +157,7 @@ def main():
             print("bn fail", c, ex, flush=True)
     for c in ("BTC", "ETH"):
         deribit_trades(c, t0, t1).to_parquet(f"{OUT}/deribit_opt_{c}.parquet")
+    build_iv_table(s, t0, min(t1, int(time.time() * 1000)))
 
 
 if __name__ == "__main__":

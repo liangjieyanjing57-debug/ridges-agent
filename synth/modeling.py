@@ -38,6 +38,12 @@ EQ_24H = {"XAU", "SP500", "NVDAX", "GOOGLX", "TSLAX", "AAPLX", "WTIOIL", "SPCX"}
 CRYPTO_24H_ORIGINAL = True
 # Share of the 24h crypto paths drawn from the tuned settings (the rest from the original ones); 0 = original only.
 BLEND_24H_CRYPTO = 0.0
+# Short-dated implied-vol adjustment of the 24h crypto variance (see ivsig.py). IV_GAP(asset, start) -> (S, mu) or
+# None; IV_ADJ_24H: {"k": [(minute, weight)...], "K": overall weight, "mu": "roll" or a number, "alt": weight for
+# SOL/XRP/HYPE (they use BTC's S), "clip": max |S - mu|}. Off when either is None.
+IV_GAP = None
+IV_ADJ_24H = None
+IV_PROFILE = [(0, 0.3), (5, 0.3), (30, 0.6), (180, 0.85), (1440, 1.0), (1460, 1.0)]
 HSCALE_EQ_24H = [(0, 0.9), (5, 0.9), (30, 1.0), (1460, 1.0)]
 # Equity-type assets barely move on weekends (UTC Sat/Sun): narrower by the share of the horizon that is weekend.
 # synth/bx_eq3.py (2026-12-11..17): 24h_eq weekend rows -0.103 -> +0.017, all rows -0.033 -> +0.004 (rank ~109 -> ~39 of 202).
@@ -211,6 +217,22 @@ def _simulate(asset, start_time, time_increment=300, time_length=86_400, num_sim
     elif HSCALE.get(time_length) and not c24:
         m, sc = zip(*HSCALE[time_length])
         cum = cum * np.interp(mm, m, sc)[None, :]
+    if time_length == 86400 and asset not in EQ_24H and IV_ADJ_24H and IV_GAP is not None:
+        try:
+            g = IV_GAP(asset, start)
+        except Exception:
+            g = None
+        if g is not None:
+            sv, mu = g
+            base = mu if IV_ADJ_24H.get("mu", "roll") == "roll" else float(IV_ADJ_24H["mu"])
+            if base is not None and np.isfinite(sv):
+                cl = float(IV_ADJ_24H.get("clip", 1.0))
+                x = float(np.clip(sv - base, -cl, cl))
+                if asset not in ("BTC", "ETH"):
+                    x *= float(IV_ADJ_24H.get("alt", 0.8))
+                km, kv = zip(*IV_ADJ_24H.get("k", IV_PROFILE))
+                kk = float(IV_ADJ_24H.get("K", 1.0)) * np.interp(mm, km, kv)
+                cum = cum * np.exp(0.5 * kk * x)[None, :]
     k = time_increment // 60
     cum = cum[:, ::k]
     paths = last * np.exp(cum)

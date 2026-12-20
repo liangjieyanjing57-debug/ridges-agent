@@ -146,6 +146,10 @@ if a.variant != "none":
                 M.HSCALE = dict(M.HSCALE); M.HSCALE[tl_] = _set(M.HSCALE.get(tl_, [(0, 1.0), (70 if tl_ == 3600 else 1460, 1.0)]), int(k[1:]), v)
         elif k == "pv":
             M.PATH_VOL_SD[tl_] = v
+        elif k in ("iv", "ivz"):            # implied-vol adjustment of 24h crypto variance; iv: rolling mu, ivz: mu = 0
+            import ivsig
+            M.IV_GAP = ivsig.TableGap(os.path.join(a.model_dir, "data", "iv_sig.parquet"))
+            M.IV_ADJ_24H = {"k": M.IV_PROFILE, "K": v, "mu": "roll" if k == "iv" else 0.0, "alt": 0.8, "clip": 1.0}
         elif k == "bl":                     # share of 24h crypto paths from the tuned settings, rest original
             M.BLEND_24H_CRYPTO = v
         elif k == "feat":
