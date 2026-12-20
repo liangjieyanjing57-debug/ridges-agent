@@ -149,9 +149,29 @@ def bars(asset: str, days: int) -> pd.DataFrame:
         return d
 
 
+_iv_ready = False
+
+
+def _iv_setup():
+    """Attach the live implied-vol signal (ivsig.LiveGap) when modeling.IV_ADJ_24H is on. Never raises."""
+    global _iv_ready
+    if _iv_ready or not getattr(model, "IV_ADJ_24H", None) or getattr(model, "IV_GAP", None) is not None:
+        return
+    _iv_ready = True
+    try:
+        sp = importlib.util.spec_from_file_location("our_ivsig", HERE / "ivsig.py")
+        iv = importlib.util.module_from_spec(sp)
+        sp.loader.exec_module(iv)
+        model.IV_GAP = iv.LiveGap(lambda ccy: closes(ccy, 6), seed_path=HERE / "iv_hist_seed.json")
+    except Exception as e:
+        print(f"ivsig setup failed: {type(e).__name__}: {e}", flush=True)
+
+
 def generate_simulations(asset="BTC", start_time: str = "", time_increment=300, time_length=86400, num_simulations=1):
     if start_time == "":
         raise ValueError("Start time must be provided.")
+    if time_length == 86400:
+        _iv_setup()
     days = int(getattr(model, "CONTEXT_DAYS", 10))
     if asset in BINANCE_MAP and getattr(model, "FEAT_SHORT", {}).get(time_length):
         ctx = bars(asset, days)

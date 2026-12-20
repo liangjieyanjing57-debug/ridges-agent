@@ -139,7 +139,7 @@ class LiveGap:
 
     API = "https://www.deribit.com/api/v2/public/get_last_trades_by_currency_and_time"
 
-    def __init__(self, closes_fn, cache_dir="~/.synth_cache", ttl_s=240):
+    def __init__(self, closes_fn, cache_dir="~/.synth_cache", ttl_s=240, seed_path=None):
         self.closes_fn = closes_fn
         self.dir = Path(cache_dir).expanduser(); self.dir.mkdir(parents=True, exist_ok=True)
         self.hist_path = self.dir / "iv_hist.json"
@@ -149,6 +149,13 @@ class LiveGap:
             self.hist = json.loads(self.hist_path.read_text())
         except Exception:
             self.hist = {}
+        try:  # hourly S computed the same way from the research table, so mu is ready from the first round
+            seed = json.loads(Path(seed_path).read_text()) if seed_path else {}
+            for ccy, d in seed.items():
+                for k, v in d.items():
+                    self.hist.setdefault(ccy, {}).setdefault(k, v)
+        except Exception:
+            pass
 
     def _trades(self, ccy, t0, t1):
         rows, start = [], t0
