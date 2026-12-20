@@ -92,6 +92,10 @@ if a.variant != "none":
         M.HALFLIFE_MIN[3600] = 90.0; M.PATH_VOL_SD[3600] = 0.2; M.MINUTE_SEASON = {3600: True, 86400: True}
         M.TWO_SPEED = {3600: (10.0, 20.0, 240.0)}
         M.HSCALE = dict(M.HSCALE); M.HSCALE[3600] = [(0, 0.95), (5, 0.95), (15, 0.9), (30, 0.9), (60, 0.95), (70, 0.95)]
+    elif a.variant == "tuned_feat":         # tuned 1h + short-term variance from range / trades / closes
+        M.HALFLIFE_MIN[3600] = 90.0; M.PATH_VOL_SD[3600] = 0.2; M.MINUTE_SEASON = {3600: True, 86400: True}
+        M.TWO_SPEED = {3600: (10.0, 20.0, 240.0)}; M.FEAT_SHORT = {3600: True}
+        M.HSCALE = dict(M.HSCALE); M.HSCALE[3600] = [(0, 1.05), (5, 1.05), (15, 0.9), (30, 0.9), (60, 0.95), (70, 0.95)]
     elif a.variant == "cur":                # deployed settings as they are in modeling.py
         pass
     elif a.variant == "cur_pv45":           # deployed, but fatter path-vol mixing for 24h (0.45)
@@ -116,7 +120,8 @@ if a.variant != "none":
     closes = {}
     for f in glob.glob(str(data / "binance/*.parquet")):
         d = pd.read_parquet(f)
-        closes[Path(f).stem] = pd.Series(d["close"].to_numpy(float), index=d["ts"].to_numpy()).sort_index()
+        cols = [c for c in ("high", "low", "close", "volume", "trades") if c in d.columns]
+        closes[Path(f).stem] = d.set_index("ts")[cols].astype(float).sort_index()
     hl = pd.read_parquet(data / "bx_pot_credit/px1m.parquet")
     mts = hl["minute_ts"].astype("int64"); mts = mts // 1000 if mts.median() > 1e11 else mts
     hl["t"] = mts
@@ -134,6 +139,8 @@ if a.variant != "none":
         if len(ctx) < 1000:
             continue
         ctx = ctx.copy(); ctx.index = pd.to_datetime(ctx.index, unit="s", utc=True)
+        if isinstance(ctx, pd.Series):
+            ctx = ctx.to_frame("close")
         out = M.simulate(aa, dt.datetime.fromtimestamp(T, dt.timezone.utc).isoformat(), ti, tl, 1000, ctx, seed=T % (2**31))
         cnt = D.counts_from_paths(np.array(out[2:]), s, COMP)
         rows.append((COMP, aa, T, 999, "SYNTH_TEST", int(cnt[0].sum()), np.ascontiguousarray(cnt).tobytes(), "spool"))

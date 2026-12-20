@@ -22,7 +22,12 @@ REVERT_TAU_MIN = {3600: 1440.0, 86400: 4320.0}
 PATH_VOL_SD = {3600: 0.2, 86400: 0.2}
 MINUTE_SEASON = {3600: True, 86400: True}  # minute-of-hour volatility profile on top of hour-of-day
 DOW_SEASON = {86400: True}     # time_length -> True: separate hour-of-day profiles for weekdays and weekends (UTC)
-TWO_SPEED = {3600: (10.0, 20.0, 240.0)}  # time_length -> (short halflife, decay tau, long halflife) in minutes
+TWO_SPEED = {3600: (10.0, 20.0, 240.0)}
+# time_length -> True: when the context has 1-minute high/low/volume/trades (Binance), the short-term variance of the
+# two-speed model comes from an in-context regression of the next 15 minutes' variance on the last 15 minutes'
+# range (Parkinson), close-to-close variance and trade count (synth/feature_check.py: range and trade count carry
+# more information about the scored moves than closes alone). Off until checked with the official replay.
+FEAT_SHORT = {}  # time_length -> (short halflife, decay tau, long halflife) in minutes
 HSCALE = {3600: [(0, 1.05), (5, 1.05), (15, 0.9), (30, 0.9), (60, 0.95), (70, 0.95)],  # dispersion scale by horizon
           86400: [(0, 0.9), (5, 0.9), (30, 1.0), (180, 0.9), (1440, 0.9), (1460, 0.9)]}
 EQ_24H = {"XAU", "SP500", "NVDAX", "GOOGLX", "TSLAX", "AAPLX", "WTIOIL", "SPCX"}
@@ -61,6 +66,36 @@ def _closed(dti, asset):
         for dn, hr in _EARLY_NO.items():
             m = m | ((days == dn) & (hrs >= hr))
     return m
+
+
+def _feature_short(ctx, idx, z, var_scale, hours, w=15):
+    """Predicted mean of de-seasonalised squared 1-minute returns over the next w minutes."""
+    try:
+        d = ctx.reindex(idx)
+        hi, lo = d["high"].to_numpy(float), d["low"].to_numpy(float)
+        pk = np.log(np.maximum(hi, 1e-300) / np.maximum(lo, 1e-300)) ** 2 / (4 * np.log(2)) / var_scale
+        tr = d["trades"].to_numpy(float)
+        trm = np.array([np.nanmean(tr[hours == h]) if np.any(hours == h) else np.nanmean(tr) for h in range(int(hours.max()) + 1)])
+        trn = tr / np.maximum(trm[hours], 1e-9)
+        z2 = z ** 2
+        ok = np.isfinite(pk) & np.isfinite(trn) & np.isfinite(z2)
+        if ok.mean() < 0.9 or len(z2) < 3000:
+            return None
+        pk, trn, z2 = np.where(ok, pk, 0.0), np.where(ok, trn, 1.0), np.where(ok, z2, 1.0)
+        c = lambda x: np.concatenate([[0.0], np.cumsum(x)])
+        cz, cp, ct = c(z2), c(pk), c(trn)
+        n = len(z2)
+        t = np.arange(w, n - w, 5)                       # feature window [t-w+1, t], target (t, t+w]
+        f = lambda cs, a, b: (cs[b] - cs[a]) / (b - a)
+        X = np.column_stack([np.ones(len(t)), np.log(f(cp, t - w + 1, t + 1) + 1e-6), np.log(f(cz, t - w + 1, t + 1) + 1e-6),
+                             np.log(f(ct, t - w + 1, t + 1) + 1e-6)])
+        y = np.log(f(cz, t + 1, t + w + 1) + 1e-6)
+        beta, *_ = np.linalg.lstsq(X, y, rcond=None)
+        smear = float(np.mean(np.exp(y - X @ beta)))
+        x0 = np.array([1.0, np.log(pk[-w:].mean() + 1e-6), np.log(z2[-w:].mean() + 1e-6), np.log(trn[-w:].mean() + 1e-6)])
+        return float(np.clip(np.exp(x0 @ beta) * smear, 0.25, 6.0))
+    except Exception:
+        return None
 
 
 def _ewma(x, hl):
@@ -114,8 +149,12 @@ def simulate(asset, start_time, time_increment=300, time_length=86_400, num_simu
         hl = HALFLIFE_MIN.get(time_length, 120.0)
         tau = REVERT_TAU_MIN.get(time_length, 360.0)
         ts = TWO_SPEED.get(time_length)
+        fshort = None
+        if ts and FEAT_SHORT.get(time_length) and isinstance(context_prices, pd.DataFrame) \
+                and {"high", "low", "trades"}.issubset(context_prices.columns):
+            fshort = _feature_short(context_prices, idx, z, base_var * ms[mins], hours)
         if ts:
-            short = float(np.clip(_ewma(z ** 2, ts[0]), 0.25, 6.0))
+            short = fshort if fshort is not None else float(np.clip(_ewma(z ** 2, ts[0]), 0.25, 6.0))
             long_ = float(np.clip(_ewma(z ** 2, ts[2]), 0.25, 6.0))
             mid = 1.0 + (long_ - 1.0) * np.exp(-t / tau)
             var_level = mid + (short - long_) * np.exp(-t / ts[1])

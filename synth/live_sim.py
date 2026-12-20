@@ -114,13 +114,52 @@ def closes(asset: str, days: int) -> pd.Series:
         return s
 
 
+def _fetch_binance_bars(sym, start_ms, end_ms):
+    out = []
+    while start_ms < end_ms:
+        r = requests.get(BINANCE, params={"symbol": sym, "interval": "1m", "startTime": start_ms, "endTime": end_ms, "limit": 1000}, timeout=20)
+        r.raise_for_status()
+        rows = r.json()
+        if not rows:
+            break
+        out += [(int(x[0]), float(x[2]), float(x[3]), float(x[4]), float(x[5]), int(x[8])) for x in rows]
+        start_ms = int(rows[-1][0]) + 60_000
+        if len(rows) < 1000:
+            break
+    return out
+
+
+def bars(asset: str, days: int) -> pd.DataFrame:
+    """1-minute high/low/close/volume/trades for the Binance assets (cached like closes())."""
+    lock = _locks.setdefault(asset + "_bars", threading.Lock())
+    with lock:
+        f = CACHE_DIR / f"{asset}_bars.pkl"
+        d = pd.read_pickle(f) if f.exists() else pd.DataFrame(columns=["high", "low", "close", "volume", "trades"])
+        now_ms = int(time.time() // 60 * 60_000)
+        want_from = now_ms - days * 86_400_000
+        start = max(want_from, int(d.index[-1].value // 1_000_000) + 60_000) if len(d) else want_from
+        rows = _fetch_binance_bars(BINANCE_MAP[asset], start, now_ms)
+        if rows:
+            new = pd.DataFrame(rows, columns=["t", "high", "low", "close", "volume", "trades"])
+            new.index = pd.to_datetime(new.pop("t"), unit="ms", utc=True)
+            d = pd.concat([d, new])
+            d = d[~d.index.duplicated(keep="last")].sort_index()
+        d = d[d.index >= pd.Timestamp(want_from, unit="ms", tz="UTC")].astype(float)
+        d.to_pickle(f)
+        return d
+
+
 def generate_simulations(asset="BTC", start_time: str = "", time_increment=300, time_length=86400, num_simulations=1):
     if start_time == "":
         raise ValueError("Start time must be provided.")
     days = int(getattr(model, "CONTEXT_DAYS", 10))
-    ctx = closes(asset, days)
-    # drop the still-open minute: only closed bars, like the backtest context
-    ctx = ctx[ctx.index < pd.Timestamp.now(tz="UTC").floor("min")]
-    out = model.simulate(asset, start_time, time_increment, time_length, num_simulations, ctx.to_frame("close"))
+    if asset in BINANCE_MAP and getattr(model, "FEAT_SHORT", {}).get(time_length):
+        ctx = bars(asset, days)
+        ctx = ctx[ctx.index < pd.Timestamp.now(tz="UTC").floor("min")]
+    else:
+        ctx = closes(asset, days)
+        # drop the still-open minute: only closed bars, like the backtest context
+        ctx = ctx[ctx.index < pd.Timestamp.now(tz="UTC").floor("min")].to_frame("close")
+    out = model.simulate(asset, start_time, time_increment, time_length, num_simulations, ctx)
     paths = np.asarray(out[2:], dtype=float)
     return convert_prices_to_time_format(paths.tolist(), start_time, time_increment)

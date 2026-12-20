@@ -2,101 +2,81 @@
 {
 "pot": "1h",
 "block": "2026-12-06T00:00:00Z",
-"variants": "tuned old tuned_h5n"
+"variants": "tuned tuned_feat"
 },
 {
 "pot": "1h",
 "block": "2026-12-06T12:00:00Z",
-"variants": "tuned old tuned_h5n"
+"variants": "tuned tuned_feat"
 },
 {
 "pot": "1h",
 "block": "2026-12-07T12:00:00Z",
-"variants": "tuned old tuned_h5n"
+"variants": "tuned tuned_feat"
 },
 {
 "pot": "1h",
 "block": "2026-12-08T00:00:00Z",
-"variants": "tuned old tuned_h5n"
+"variants": "tuned tuned_feat"
 },
 {
 "pot": "1h",
 "block": "2026-12-08T12:00:00Z",
-"variants": "tuned old tuned_h5n"
+"variants": "tuned tuned_feat"
 },
 {
 "pot": "1h",
 "block": "2026-12-09T00:00:00Z",
-"variants": "tuned old tuned_h5n"
+"variants": "tuned tuned_feat"
+},
+{
+"pot": "1h",
+"block": "2026-12-10T12:00:00Z",
+"variants": "tuned tuned_feat"
 },
 {
 "pot": "1h",
 "block": "2026-12-11T00:00:00Z",
-"variants": "tuned old tuned_h5n"
+"variants": "tuned tuned_feat"
 },
 {
 "pot": "1h",
 "block": "2026-12-12T12:00:00Z",
-"variants": "tuned old tuned_h5n"
+"variants": "tuned tuned_feat"
 },
 {
-"pot": "24h_crypto",
-"block": "2026-12-06T12:00:00Z",
-"variants": "cur orig24"
+"pot": "1h",
+"block": "2026-12-13T00:00:00Z",
+"variants": "tuned tuned_feat"
 },
 {
-"pot": "24h_crypto",
-"block": "2026-12-07T12:00:00Z",
-"variants": "cur orig24"
+"pot": "1h",
+"block": "2026-12-14T12:00:00Z",
+"variants": "tuned tuned_feat"
 },
 {
-"pot": "24h_crypto",
-"block": "2026-12-08T00:00:00Z",
-"variants": "cur orig24"
+"pot": "1h",
+"block": "2026-12-15T00:00:00Z",
+"variants": "tuned tuned_feat"
 },
 {
-"pot": "24h_crypto",
-"block": "2026-12-08T12:00:00Z",
-"variants": "cur orig24"
+"pot": "1h",
+"block": "2026-12-16T12:00:00Z",
+"variants": "tuned tuned_feat"
 },
 {
-"pot": "24h_crypto",
-"block": "2026-12-11T00:00:00Z",
-"variants": "cur orig24"
+"pot": "1h",
+"block": "2026-12-17T00:00:00Z",
+"variants": "tuned tuned_feat"
 },
 {
-"pot": "24h_crypto",
-"block": "2026-12-12T00:00:00Z",
-"variants": "cur orig24"
+"pot": "1h",
+"block": "2026-12-17T12:00:00Z",
+"variants": "tuned tuned_feat"
 },
 {
-"pot": "24h_eq",
-"block": "2026-12-06T12:00:00Z",
-"variants": "cur orig24"
-},
-{
-"pot": "24h_eq",
-"block": "2026-12-07T00:00:00Z",
-"variants": "cur orig24"
-},
-{
-"pot": "24h_eq",
-"block": "2026-12-07T12:00:00Z",
-"variants": "cur orig24"
-},
-{
-"pot": "24h_eq",
-"block": "2026-12-08T00:00:00Z",
-"variants": "cur orig24"
-},
-{
-"pot": "24h_eq",
-"block": "2026-12-08T12:00:00Z",
-"variants": "cur orig24"
-},
-{
-"pot": "24h_eq",
-"block": "2026-12-10T00:00:00Z",
-"variants": "cur orig24"
+"pot": "1h",
+"block": "2026-12-18T00:00:00Z",
+"variants": "tuned tuned_feat"
 }
 ]

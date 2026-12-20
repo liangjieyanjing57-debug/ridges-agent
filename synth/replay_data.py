@@ -84,7 +84,7 @@ for a in [x for x in ASSETS if x in ("BTC", "ETH", "SOL", "XRP")]:
                 time.sleep(2)
         if not k:
             break
-        out += [(r[0] // 1000, float(r[4])) for r in k]
+        out += [(r[0] // 1000, float(r[2]), float(r[3]), float(r[4]), float(r[5]), int(r[8])) for r in k]
         s = k[-1][0] + 60_000
-    pd.DataFrame(out, columns=["ts", "close"]).to_parquet(f"{OUT}/binance/{a}.parquet")
+    pd.DataFrame(out, columns=["ts", "high", "low", "close", "volume", "trades"]).to_parquet(f"{OUT}/binance/{a}.parquet")
     print("binance", a, len(out))
