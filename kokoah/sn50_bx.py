@@ -58,6 +58,26 @@ try:
     pc = get("bx_pot_credit.json")
     out["pot_meta"] = top(pc)
     out["pot_rows"] = [r for r in rows_of(pc) if r.get("hotkey") == HK or (out.get("uid") is not None and r.get("uid") == out["uid"])]
+    # per pot: the leader (largest pot_weight) and top 3, and our gap in v (credit_trailing + debt) to the leader
+    allrows = rows_of(pc)
+    f = lambda r, k: float(r.get(k) or 0.0)
+    leaders = {}
+    for pot in sorted({r.get("pot") for r in allrows if r.get("pot")}):
+        pr = sorted([r for r in allrows if r.get("pot") == pot], key=lambda r: (-f(r, "pot_weight"), -f(r, "v")))
+        ours = next((r for r in pr if r.get("hotkey") == HK or (out.get("uid") is not None and r.get("uid") == out["uid"])), None)
+        keep = ("uid", "credit_trailing", "debt", "v", "ramp", "pot_weight", "contribution")
+        top3 = [{k: r.get(k) for k in keep} for r in pr[:3]]
+        leaders[pot] = {"top3": top3,
+                        "ours": {k: ours.get(k) for k in keep} if ours else None,
+                        "our_rank_in_pot": (pr.index(ours) + 1) if ours else None,
+                        "v_gap_to_leader": (f(pr[0], "v") - f(ours, "v")) if (pr and ours) else None,
+                        "credit_gap_to_leader": (f(pr[0], "credit_trailing") - f(ours, "credit_trailing")) if (pr and ours) else None}
+    out["pot_leaders"] = leaders
+    tot = {}
+    for r in allrows:
+        tot[r.get("uid")] = tot.get(r.get("uid"), 0.0) + f(r, "contribution")
+    rk = sorted(tot.items(), key=lambda kv: -kv[1])
+    out["overall_top3_contribution"] = [{"uid": u, "contribution": c} for u, c in rk[:3]]
 except Exception as e:
     out["pot_credit_err"] = repr(e)[:300]
 try:

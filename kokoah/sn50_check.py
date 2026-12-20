@@ -62,6 +62,8 @@ def summarise(d):
                  "as_of": (bx.get("bx_leaderboard_meta") or {}).get("data_as_of_utc")}
     if res.get("jpy_day_per_1pct_weight") and bx.get("weight_rank_14"):
         res["bx"]["jpy_day_at_rank_14"] = round(res["jpy_day_per_1pct_weight"] * bx["weight_rank_14"] * 100)
+    res["pot_leaders"] = bx.get("pot_leaders")
+    res["overall_top3_contribution"] = bx.get("overall_top3_contribution")
     res["pots"] = [{k: r.get(k) for k in ("pot", "credit_trailing", "debt", "v", "ramp", "pot_weight", "contribution",
                                           "final_weight")} for r in bx.get("pot_rows") or []]
     res["push_coverage_1h_60min"] = bx.get("push_coverage_1h_60min")
