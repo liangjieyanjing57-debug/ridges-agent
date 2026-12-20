@@ -26,8 +26,9 @@ TWO_SPEED = {3600: (10.0, 20.0, 240.0)}
 # time_length -> True: when the context has 1-minute high/low/volume/trades (Binance), the short-term variance of the
 # two-speed model comes from an in-context regression of the next 15 minutes' variance on the last 15 minutes'
 # range (Parkinson), close-to-close variance and trade count (synth/feature_check.py: range and trade count carry
-# more information about the scored moves than closes alone). Off until checked with the official replay.
-FEAT_SHORT = {}  # time_length -> (short halflife, decay tau, long halflife) in minutes
+# more information about the scored moves than closes alone). Official replay on 16 1h blocks (2026-12-06..18):
+# total credit +2.32 with it vs +0.24 without; 1st of 209 on the 2026-12-18 00:00Z block.
+FEAT_SHORT = {3600: True}  # time_length -> (short halflife, decay tau, long halflife) in minutes
 HSCALE = {3600: [(0, 1.05), (5, 1.05), (15, 0.9), (30, 0.9), (60, 0.95), (70, 0.95)],  # dispersion scale by horizon
           86400: [(0, 0.9), (5, 0.9), (30, 1.0), (180, 0.9), (1440, 0.9), (1460, 0.9)]}
 EQ_24H = {"XAU", "SP500", "NVDAX", "GOOGLX", "TSLAX", "AAPLX", "WTIOIL", "SPCX"}
