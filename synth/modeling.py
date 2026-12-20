@@ -42,6 +42,7 @@ BLEND_24H_CRYPTO = 0.0
 # None; IV_ADJ_24H: {"k": [(minute, weight)...], "K": overall weight, "mu": "roll" or a number, "alt": weight for
 # SOL/XRP/HYPE (they use BTC's S), "clip": max |S - mu|}. Off when either is None.
 IV_GAP = None
+HSCALE_C24 = None   # optional dispersion scale by horizon for the original 24h crypto settings
 IV_ADJ_24H = None
 IV_PROFILE = [(0, 0.3), (5, 0.3), (30, 0.6), (180, 0.85), (1440, 1.0), (1460, 1.0)]
 HSCALE_EQ_24H = [(0, 0.9), (5, 0.9), (30, 1.0), (1460, 1.0)]
@@ -214,6 +215,9 @@ def _simulate(asset, start_time, time_increment=300, time_length=86_400, num_sim
         m_wd, s_wd = zip(*HSCALE_EQ_24H)
         m_we, s_we = zip(*HSCALE_EQ_24H_WEEKEND)
         cum = cum * (f * np.interp(mm, m_we, s_we) + (1 - f) * np.interp(mm, m_wd, s_wd))[None, :]
+    elif c24 and HSCALE_C24:
+        m, sc = zip(*HSCALE_C24)
+        cum = cum * np.interp(mm, m, sc)[None, :]
     elif HSCALE.get(time_length) and not c24:
         m, sc = zip(*HSCALE[time_length])
         cum = cum * np.interp(mm, m, sc)[None, :]
@@ -227,7 +231,7 @@ def _simulate(asset, start_time, time_increment=300, time_length=86_400, num_sim
             base = mu if IV_ADJ_24H.get("mu", "roll") == "roll" else float(IV_ADJ_24H["mu"])
             if base is not None and np.isfinite(sv):
                 cl = float(IV_ADJ_24H.get("clip", 1.0))
-                x = float(np.clip(sv - base, -cl, cl))
+                x = float(np.clip(sv - base, -float(IV_ADJ_24H.get("clip_lo", cl)), cl))
                 if asset not in ("BTC", "ETH"):
                     x *= float(IV_ADJ_24H.get("alt", 0.8))
                 km, kv = zip(*IV_ADJ_24H.get("k", IV_PROFILE))

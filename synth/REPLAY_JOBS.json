@@ -1,127 +1,157 @@
 [
 {
 "pot": "24h_crypto",
+"block": "2026-12-03T00:00:00Z",
+"variants": "dep dep+iv=1.0 dep+bl=0.3 dep+iv=1.5 dep+c24h=0.9+iv=1.0+lo=0.4 dep+c24h=0.9"
+},
+{
+"pot": "24h_crypto",
+"block": "2026-12-03T12:00:00Z",
+"variants": "dep dep+iv=1.0 dep+bl=0.3 dep+iv=1.5 dep+c24h=0.9+iv=1.0+lo=0.4 dep+c24h=0.9"
+},
+{
+"pot": "24h_crypto",
+"block": "2026-12-04T00:00:00Z",
+"variants": "dep dep+iv=1.0 dep+bl=0.3 dep+iv=1.5 dep+c24h=0.9+iv=1.0+lo=0.4 dep+c24h=0.9"
+},
+{
+"pot": "24h_crypto",
+"block": "2026-12-04T12:00:00Z",
+"variants": "dep dep+iv=1.0 dep+bl=0.3 dep+iv=1.5 dep+c24h=0.9+iv=1.0+lo=0.4 dep+c24h=0.9"
+},
+{
+"pot": "24h_crypto",
+"block": "2026-12-05T00:00:00Z",
+"variants": "dep dep+iv=1.0 dep+bl=0.3 dep+iv=1.5 dep+c24h=0.9+iv=1.0+lo=0.4 dep+c24h=0.9"
+},
+{
+"pot": "24h_crypto",
+"block": "2026-12-05T12:00:00Z",
+"variants": "dep dep+iv=1.0 dep+bl=0.3 dep+iv=1.5 dep+c24h=0.9+iv=1.0+lo=0.4 dep+c24h=0.9"
+},
+{
+"pot": "24h_crypto",
 "block": "2026-12-06T00:00:00Z",
-"variants": "dep+iv=0.6 dep+ivz=0.6 dep+iv=1.0 cur+iv=0.8"
+"variants": "dep+iv=1.5 dep+c24h=0.9+iv=1.0+lo=0.4 dep+c24h=0.9"
 },
 {
 "pot": "24h_crypto",
 "block": "2026-12-06T12:00:00Z",
-"variants": "dep+iv=0.6 dep+ivz=0.6 dep+iv=1.0 cur+iv=0.8"
+"variants": "dep+iv=1.5 dep+c24h=0.9+iv=1.0+lo=0.4 dep+c24h=0.9"
 },
 {
 "pot": "24h_crypto",
 "block": "2026-12-07T00:00:00Z",
-"variants": "dep+iv=0.6 dep+ivz=0.6 dep+iv=1.0 cur+iv=0.8"
+"variants": "dep+iv=1.5 dep+c24h=0.9+iv=1.0+lo=0.4 dep+c24h=0.9"
 },
 {
 "pot": "24h_crypto",
 "block": "2026-12-07T12:00:00Z",
-"variants": "dep+iv=0.6 dep+ivz=0.6 dep+iv=1.0 cur+iv=0.8"
+"variants": "dep+iv=1.5 dep+c24h=0.9+iv=1.0+lo=0.4 dep+c24h=0.9"
 },
 {
 "pot": "24h_crypto",
 "block": "2026-12-08T00:00:00Z",
-"variants": "dep+iv=0.6 dep+ivz=0.6 dep+iv=1.0 cur+iv=0.8"
+"variants": "dep+iv=1.5 dep+c24h=0.9+iv=1.0+lo=0.4 dep+c24h=0.9"
 },
 {
 "pot": "24h_crypto",
 "block": "2026-12-08T12:00:00Z",
-"variants": "dep+iv=0.6 dep+ivz=0.6 dep+iv=1.0 cur+iv=0.8"
+"variants": "dep+iv=1.5 dep+c24h=0.9+iv=1.0+lo=0.4 dep+c24h=0.9"
 },
 {
 "pot": "24h_crypto",
 "block": "2026-12-09T00:00:00Z",
-"variants": "dep+iv=0.6 dep+ivz=0.6 dep+iv=1.0 cur+iv=0.8"
+"variants": "dep+iv=1.5 dep+c24h=0.9+iv=1.0+lo=0.4 dep+c24h=0.9"
 },
 {
 "pot": "24h_crypto",
 "block": "2026-12-09T12:00:00Z",
-"variants": "dep+iv=0.6 dep+ivz=0.6 dep+iv=1.0 cur+iv=0.8"
+"variants": "dep+iv=1.5 dep+c24h=0.9+iv=1.0+lo=0.4 dep+c24h=0.9"
 },
 {
 "pot": "24h_crypto",
 "block": "2026-12-10T00:00:00Z",
-"variants": "dep+iv=0.6 dep+ivz=0.6 dep+iv=1.0 cur+iv=0.8"
+"variants": "dep+iv=1.5 dep+c24h=0.9+iv=1.0+lo=0.4 dep+c24h=0.9"
 },
 {
 "pot": "24h_crypto",
 "block": "2026-12-10T12:00:00Z",
-"variants": "dep+iv=0.6 dep+ivz=0.6 dep+iv=1.0 cur+iv=0.8"
+"variants": "dep+iv=1.5 dep+c24h=0.9+iv=1.0+lo=0.4 dep+c24h=0.9"
 },
 {
 "pot": "24h_crypto",
 "block": "2026-12-11T00:00:00Z",
-"variants": "dep+iv=0.6 dep+ivz=0.6 dep+iv=1.0 cur+iv=0.8"
+"variants": "dep+iv=1.5 dep+c24h=0.9+iv=1.0+lo=0.4 dep+c24h=0.9"
 },
 {
 "pot": "24h_crypto",
 "block": "2026-12-11T12:00:00Z",
-"variants": "dep+iv=0.6 dep+ivz=0.6 dep+iv=1.0 cur+iv=0.8"
+"variants": "dep+iv=1.5 dep+c24h=0.9+iv=1.0+lo=0.4 dep+c24h=0.9"
 },
 {
 "pot": "24h_crypto",
 "block": "2026-12-12T00:00:00Z",
-"variants": "dep+iv=0.6 dep+ivz=0.6 dep+iv=1.0 cur+iv=0.8"
+"variants": "dep+iv=1.5 dep+c24h=0.9+iv=1.0+lo=0.4 dep+c24h=0.9"
 },
 {
 "pot": "24h_crypto",
 "block": "2026-12-12T12:00:00Z",
-"variants": "dep+iv=0.6 dep+ivz=0.6 dep+iv=1.0 cur+iv=0.8"
+"variants": "dep+iv=1.5 dep+c24h=0.9+iv=1.0+lo=0.4 dep+c24h=0.9"
 },
 {
 "pot": "24h_crypto",
 "block": "2026-12-13T00:00:00Z",
-"variants": "dep+iv=0.6 dep+ivz=0.6 dep+iv=1.0 cur+iv=0.8"
+"variants": "dep+iv=1.5 dep+c24h=0.9+iv=1.0+lo=0.4 dep+c24h=0.9"
 },
 {
 "pot": "24h_crypto",
 "block": "2026-12-13T12:00:00Z",
-"variants": "dep+iv=0.6 dep+ivz=0.6 dep+iv=1.0 cur+iv=0.8"
+"variants": "dep+iv=1.5 dep+c24h=0.9+iv=1.0+lo=0.4 dep+c24h=0.9"
 },
 {
 "pot": "24h_crypto",
 "block": "2026-12-14T00:00:00Z",
-"variants": "dep+iv=0.6 dep+ivz=0.6 dep+iv=1.0 cur+iv=0.8"
+"variants": "dep+iv=1.5 dep+c24h=0.9+iv=1.0+lo=0.4 dep+c24h=0.9"
 },
 {
 "pot": "24h_crypto",
 "block": "2026-12-14T12:00:00Z",
-"variants": "dep+iv=0.6 dep+ivz=0.6 dep+iv=1.0 cur+iv=0.8"
+"variants": "dep+iv=1.5 dep+c24h=0.9+iv=1.0+lo=0.4 dep+c24h=0.9"
 },
 {
 "pot": "24h_crypto",
 "block": "2026-12-15T00:00:00Z",
-"variants": "dep+iv=0.6 dep+ivz=0.6 dep+iv=1.0 cur+iv=0.8"
+"variants": "dep+iv=1.5 dep+c24h=0.9+iv=1.0+lo=0.4 dep+c24h=0.9"
 },
 {
 "pot": "24h_crypto",
 "block": "2026-12-15T12:00:00Z",
-"variants": "dep+iv=0.6 dep+ivz=0.6 dep+iv=1.0 cur+iv=0.8"
+"variants": "dep+iv=1.5 dep+c24h=0.9+iv=1.0+lo=0.4 dep+c24h=0.9"
 },
 {
 "pot": "24h_crypto",
 "block": "2026-12-16T00:00:00Z",
-"variants": "dep+iv=0.6 dep+ivz=0.6 dep+iv=1.0 cur+iv=0.8"
+"variants": "dep+iv=1.5 dep+c24h=0.9+iv=1.0+lo=0.4 dep+c24h=0.9"
 },
 {
 "pot": "24h_crypto",
 "block": "2026-12-16T12:00:00Z",
-"variants": "dep+iv=0.6 dep+ivz=0.6 dep+iv=1.0 cur+iv=0.8"
+"variants": "dep+iv=1.5 dep+c24h=0.9+iv=1.0+lo=0.4 dep+c24h=0.9"
 },
 {
 "pot": "24h_crypto",
 "block": "2026-12-17T00:00:00Z",
-"variants": "dep+iv=0.6 dep+ivz=0.6 dep+iv=1.0 cur+iv=0.8"
+"variants": "dep+iv=1.5 dep+c24h=0.9+iv=1.0+lo=0.4 dep+c24h=0.9"
 },
 {
 "pot": "24h_crypto",
 "block": "2026-12-17T12:00:00Z",
-"variants": "dep+iv=0.6 dep+ivz=0.6 dep+iv=1.0 cur+iv=0.8"
+"variants": "dep+iv=1.5 dep+c24h=0.9+iv=1.0+lo=0.4 dep+c24h=0.9"
 },
 {
 "pot": "24h_crypto",
 "block": "2026-12-18T00:00:00Z",
-"variants": "dep+iv=0.6 dep+ivz=0.6 dep+iv=1.0 cur+iv=0.8"
+"variants": "dep+iv=1.5 dep+c24h=0.9+iv=1.0+lo=0.4 dep+c24h=0.9"
 }
 ]

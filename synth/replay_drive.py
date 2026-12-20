@@ -150,6 +150,10 @@ if a.variant != "none":
             import ivsig
             M.IV_GAP = ivsig.TableGap(os.path.join(a.model_dir, "data", "iv_sig.parquet"))
             M.IV_ADJ_24H = {"k": M.IV_PROFILE, "K": v, "mu": "roll" if k == "iv" else 0.0, "alt": 0.8, "clip": 1.0}
+        elif k == "c24h":                   # original 24h crypto settings, dispersion v at 180 min and 24 h
+            M.HSCALE_C24 = [(0, 1.0), (30, 1.0), (180, v), (1460, v)]
+        elif k == "lo":                     # asymmetric clip of the implied-vol term (max narrowing)
+            M.IV_ADJ_24H = {**(M.IV_ADJ_24H or {}), "clip_lo": v}
         elif k == "bl":                     # share of 24h crypto paths from the tuned settings, rest original
             M.BLEND_24H_CRYPTO = v
         elif k == "feat":
