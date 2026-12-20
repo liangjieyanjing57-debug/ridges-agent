@@ -1,0 +1,35 @@
+# SN50 research: fetch non-price feeds (Deribit option trades, Hyperliquid funding, Binance premium) to branch feeds-data.
+name: synth-feeds
+on:
+  push:
+    branches: [main]
+    paths: [synth/FEEDS]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  feeds:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q pandas pyarrow
+      - name: fetch
+        run: |
+          set -a; . synth/FEEDS; set +a
+          python synth/feeds_fetch.py
+          du -sh feeds_data; ls -la feeds_data
+      - name: publish to branch feeds-data
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cd feeds_data
+          git init -q -b feeds-data
+          git config user.email "actions@github.com"; git config user.name "feeds-data"
+          git add -A && git commit -qm "feeds data $(date -u +%FT%TZ)"
+          git push -qf "https://x-access-token:${TOKEN}@github.com/${{ github.repository }}" feeds-data
