@@ -94,6 +94,46 @@ def _closed(dti, asset):
     return m
 
 
+# Scheduled-risk calendar for the equity-type 24h assets (research; off when both factors are 1.0). Public data
+# 2026-12-01..18 (synth/eq_calib.py): realised 24h moves were 1.5-2.2x the field's spread in windows holding the first
+# session after a weekend, and 1.3-2.0x around NFP / CPI / quad witching. Variance factor per minute:
+# EQ_REOPEN_K from 23:00 UTC before the first session after a closure to 21:00 UTC that day; EQ_EVENT_K from the
+# event time to 21:00 UTC that day. Times from bls.gov / federalreserve.gov schedules (UTC).
+EQ_REOPEN_K = 1.0
+EQ_EVENT_K = 1.0
+EQ_EVENTS_UTC = ("2026-12-04 13:30", "2026-12-09 19:00", "2026-12-10 13:30", "2026-12-18 13:30",
+                 "2027-01-08 13:30", "2027-01-13 13:30", "2027-01-27 19:00", "2027-02-05 13:30",
+                 "2027-02-11 13:30", "2027-03-10 12:30", "2027-03-17 18:00", "2027-03-19 13:30")
+
+
+def _eq_boost(fut, asset):
+    """Per-minute variance factor for scheduled risk (see EQ_REOPEN_K / EQ_EVENT_K)."""
+    f = np.ones(len(fut))
+    if asset not in EQ_24H or (EQ_REOPEN_K == 1.0 and EQ_EVENT_K == 1.0):
+        return f
+    fut = pd.DatetimeIndex(fut)
+    tmin = fut[0].floor("D") - pd.Timedelta(days=1)
+    tmax = fut[-1].ceil("D")
+    if EQ_REOPEN_K != 1.0:
+        closed_days = set(_CLOSED_NO.tolist())
+        dno = lambda x: int((x - _EPOCH) // pd.Timedelta(days=1))
+        for day in pd.date_range(tmin, tmax, freq="D"):
+            if day.dayofweek >= 5 or dno(day) in closed_days:
+                continue
+            prev = day - pd.Timedelta(days=1)
+            if prev.dayofweek >= 5 or dno(prev) in closed_days:
+                m = (fut >= day - pd.Timedelta(hours=1)) & (fut < day + pd.Timedelta(hours=21))
+                f[np.asarray(m)] = np.maximum(f[np.asarray(m)], EQ_REOPEN_K)
+    if EQ_EVENT_K != 1.0:
+        for e in EQ_EVENTS_UTC:
+            t0 = pd.Timestamp(e, tz="UTC")
+            if t0 < tmin or t0 > tmax:
+                continue
+            m = (fut >= t0) & (fut < t0.floor("D") + pd.Timedelta(hours=21))
+            f[np.asarray(m)] = np.maximum(f[np.asarray(m)], EQ_EVENT_K)
+    return f
+
+
 def _feature_short(ctx, idx, z, var_scale, hours, w=15):
     """Predicted mean of de-seasonalised squared 1-minute returns over the next w minutes."""
     try:
@@ -211,6 +251,8 @@ def _simulate(asset, start_time, time_increment=300, time_length=86_400, num_sim
         fut = last_ts + pd.to_timedelta(t, unit="min")
         fh = np.asarray(fut.hour) + (24 * _closed(fut, asset) if dow else 0)
         step_sig = np.sqrt(overall * season[fh] * ms[np.asarray(fut.minute)] * var_level)
+        if time_length == 86400 and asset in EQ_24H:
+            step_sig = step_sig * np.sqrt(_eq_boost(fut, asset))
         draws = resid[rng.integers(0, resid.size, size=(num_simulations, n_steps_min))]
         pv = np.exp(rng.normal(0, 0.45 if c24 else PATH_VOL_SD.get(time_length, 0.2), size=(num_simulations, 1)))
         pv = pv / np.sqrt(np.mean(pv ** 2))
