@@ -155,7 +155,8 @@ _iv_ready = False
 def _iv_setup():
     """Attach the live implied-vol signal (ivsig.LiveGap) when modeling.IV_ADJ_24H is on. Never raises."""
     global _iv_ready
-    if _iv_ready or not getattr(model, "IV_ADJ_24H", None) or getattr(model, "IV_GAP", None) is not None:
+    if _iv_ready or getattr(model, "IV_GAP", None) is not None or not (
+            getattr(model, "IV_ADJ_24H", None) or getattr(model, "IV_ADJ_1H", None)):
         return
     _iv_ready = True
     try:
@@ -172,7 +173,7 @@ def _iv_setup():
 def generate_simulations(asset="BTC", start_time: str = "", time_increment=300, time_length=86400, num_simulations=1):
     if start_time == "":
         raise ValueError("Start time must be provided.")
-    if time_length == 86400:
+    if time_length in (86400, 3600):
         _iv_setup()
     days = int(getattr(model, "CONTEXT_DAYS", 10))
     if asset in BINANCE_MAP and getattr(model, "FEAT_SHORT", {}).get(time_length):

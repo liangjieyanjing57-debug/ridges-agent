@@ -84,8 +84,10 @@ if a.variant != "none":
     # generic modifiers: "<base>+hN=v+pv=v+we_hN=v+feat=1" (hN: dispersion scale at horizon N minutes for this pot)
     base_variant, *mods = a.variant.split("+")
     a.variant_full, a.variant = a.variant, base_variant
+    if base_variant.startswith(("tuned", "old")):   # research bases from before the 1h implied-vol signal
+        M.IV_ADJ_1H = None
     if base_variant.startswith("cur"):      # "cur*" keeps meaning the tuned 24h crypto settings (deployed 2026-12-19)
-        M.CRYPTO_24H_ORIGINAL = False; M.IV_ADJ_24H = None   # (implied vol only via +iv=K)
+        M.CRYPTO_24H_ORIGINAL = False; M.IV_ADJ_24H = None; M.IV_ADJ_1H = None   # (implied vol only via +iv=K)
     if a.variant == "old":
         M.HALFLIFE_MIN[3600] = 45.0; M.PATH_VOL_SD[3600] = 0.45; M.MINUTE_SEASON = {3600: False, 86400: True}
         M.TWO_SPEED = {}; M.HSCALE = {k: v for k, v in M.HSCALE.items() if k != 3600}
@@ -104,7 +106,7 @@ if a.variant != "none":
     elif a.variant in ("cur", "dep"):       # cur: tuned 24h crypto; dep: modeling.py defaults as they are
         pass
     elif a.variant == "orig":               # original 24h crypto settings without narrowing / implied vol
-        M.HSCALE_C24 = None; M.IV_ADJ_24H = None
+        M.HSCALE_C24 = None; M.IV_ADJ_24H = None; M.IV_ADJ_1H = None
     elif a.variant == "cur_pv45":           # deployed, but fatter path-vol mixing for 24h (0.45)
         M.PATH_VOL_SD[86400] = 0.45
     elif a.variant == "orig24_we":          # original 24h model + the weekend/holiday narrowing for equity-type assets
@@ -165,7 +167,7 @@ if a.variant != "none":
             M.BLEND_24H_CRYPTO = v
         elif k == "feat":
             M.FEAT_SHORT = {**M.FEAT_SHORT, tl_: bool(v)}
-    if getattr(M, "IV_ADJ_24H", None) and getattr(M, "IV_GAP", None) is None:
+    if (getattr(M, "IV_ADJ_24H", None) or getattr(M, "IV_ADJ_1H", None)) and getattr(M, "IV_GAP", None) is None:
         import ivsig
         M.IV_GAP = ivsig.TableGap(os.path.join(a.model_dir, "data", "iv_sig.parquet"))
     print("variant", a.variant_full, "HSCALE", M.HSCALE.get(tl_), "EQ", M.HSCALE_EQ_24H, "WE", M.HSCALE_EQ_24H_WEEKEND,

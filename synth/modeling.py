@@ -47,7 +47,10 @@ IV_GAP = None       # set by live_sim (Deribit, live) or replay_drive (research 
 IV_PROFILE = [(0, 0.3), (5, 0.3), (30, 0.6), (180, 0.85), (1440, 1.0), (1460, 1.0)]
 IV_ADJ_24H = {"k": IV_PROFILE, "K": 1.0, "mu": "roll", "alt": 0.8, "clip": 1.0, "clip_lo": 0.4}
 HSCALE_C24 = [(0, 1.0), (30, 1.0), (180, 0.9), (1460, 0.9)]   # dispersion scale by horizon, original 24h crypto
-IV_ADJ_1H = None    # same signal for the 1h crypto forecasts (research; off)
+# Same signal for the 1h crypto forecasts, flat weight 0.3 at every horizon. Official replay, 16 blocks 2026-12-10..18
+# (1h pot), against the deployed 1h model: +1.97 nats in total, better in 10 blocks, worse in 4, worst block -0.007
+# (weight 0.6: +5.19 but -0.70 on one block).
+IV_ADJ_1H = {"k": [(0, 1.0), (70, 1.0)], "K": 0.3, "mu": "roll", "alt": 0.8, "clip": 1.0, "clip_lo": 0.4}
 HSCALE_EQ_24H = [(0, 0.9), (5, 0.9), (30, 1.0), (1460, 1.0)]
 # Equity-type assets barely move on weekends (UTC Sat/Sun): narrower by the share of the horizon that is weekend.
 # synth/bx_eq3.py (2026-12-11..17): 24h_eq weekend rows -0.103 -> +0.017, all rows -0.033 -> +0.004 (rank ~109 -> ~39 of 202).
