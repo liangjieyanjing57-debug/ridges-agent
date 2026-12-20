@@ -81,6 +81,9 @@ con = R.connect(run)
 if a.variant != "none":
     sys.path.insert(0, a.model_dir)
     import modeling as M
+    # generic modifiers: "<base>+hN=v+pv=v+we_hN=v+feat=1" (hN: dispersion scale at horizon N minutes for this pot)
+    base_variant, *mods = a.variant.split("+")
+    a.variant_full, a.variant = a.variant, base_variant
     if a.variant == "old":
         M.HALFLIFE_MIN[3600] = 45.0; M.PATH_VOL_SD[3600] = 0.45; M.MINUTE_SEASON = {3600: False, 86400: True}
         M.TWO_SPEED = {}; M.HSCALE = {k: v for k, v in M.HSCALE.items() if k != 3600}
@@ -116,6 +119,31 @@ if a.variant != "none":
     elif a.variant.startswith("old_pv"):    # old model, other path-vol mixing
         M.HALFLIFE_MIN[3600] = 45.0; M.PATH_VOL_SD[3600] = float(a.variant[6:]); M.MINUTE_SEASON = {3600: False, 86400: True}
         M.TWO_SPEED = {}; M.HSCALE = {k: v for k, v in M.HSCALE.items() if k != 3600}
+    def _set(lst, n, v):
+        d = dict(lst); d[n] = v
+        if COMP != "1h" and n == 1440:
+            d[1460] = v
+        if COMP == "1h" and n == 60:
+            d[70] = v
+        if n == 5:
+            d[0] = v
+        return sorted(d.items())
+    tl_ = 3600 if COMP == "1h" else 86400
+    for m in mods:
+        k, v = m.split("="); v = float(v)
+        if k.startswith("we_h"):
+            M.HSCALE_EQ_24H_WEEKEND = _set(M.HSCALE_EQ_24H_WEEKEND, int(k[4:]), v)
+        elif k.startswith("h"):
+            if POT == "24h_eq":
+                M.HSCALE_EQ_24H = _set(M.HSCALE_EQ_24H, int(k[1:]), v)
+            else:
+                M.HSCALE = dict(M.HSCALE); M.HSCALE[tl_] = _set(M.HSCALE.get(tl_, [(0, 1.0), (70 if tl_ == 3600 else 1460, 1.0)]), int(k[1:]), v)
+        elif k == "pv":
+            M.PATH_VOL_SD[tl_] = v
+        elif k == "feat":
+            M.FEAT_SHORT = {tl_: bool(v)}
+    print("variant", a.variant_full, "HSCALE", M.HSCALE.get(tl_), "EQ", M.HSCALE_EQ_24H, "WE", M.HSCALE_EQ_24H_WEEKEND,
+          "PV", M.PATH_VOL_SD, flush=True)
     data = Path(a.data)
     closes = {}
     for f in glob.glob(str(data / "binance/*.parquet")):
@@ -185,7 +213,7 @@ vals = sorted(got.values(), reverse=True)
 ours = [v for k, v in got.items() if k[0] == 999]
 if ours:
     o = ours[0]
-    print(f"OURS {a.variant} block {a.block}: credit {o:+.4f} rank {vals.index(o) + 1} of {len(vals)}; "
+    print(f"OURS {getattr(a, 'variant_full', a.variant)} block {a.block}: credit {o:+.4f} rank {vals.index(o) + 1} of {len(vals)}; "
           f"p90 {np.quantile(vals, 0.9):+.4f} max {vals[0]:+.4f}", flush=True)
 json.dump(dict(variant=a.variant, block=a.block, ours=ours[0] if ours else None, compare=res,
                credits={f"{u}:{r}": v for (u, r), v in got.items()}), open(f"{run}.json", "w"), default=str)
