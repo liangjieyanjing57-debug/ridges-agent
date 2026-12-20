@@ -130,7 +130,11 @@ if a.variant != "none":
         return sorted(d.items())
     tl_ = 3600 if COMP == "1h" else 86400
     for m in mods:
-        k, v = m.split("="); v = float(v)
+        k, v = m.split("=")
+        if k == "ts":
+            M.TWO_SPEED = {**M.TWO_SPEED, tl_: tuple(float(x) for x in v.split(":"))}
+            continue
+        v = float(v)
         if k.startswith("we_h"):
             M.HSCALE_EQ_24H_WEEKEND = _set(M.HSCALE_EQ_24H_WEEKEND, int(k[4:]), v)
         elif k.startswith("h"):
@@ -141,7 +145,7 @@ if a.variant != "none":
         elif k == "pv":
             M.PATH_VOL_SD[tl_] = v
         elif k == "feat":
-            M.FEAT_SHORT = {tl_: bool(v)}
+            M.FEAT_SHORT = {**M.FEAT_SHORT, tl_: bool(v)}
     print("variant", a.variant_full, "HSCALE", M.HSCALE.get(tl_), "EQ", M.HSCALE_EQ_24H, "WE", M.HSCALE_EQ_24H_WEEKEND,
           "PV", M.PATH_VOL_SD, flush=True)
     data = Path(a.data)
