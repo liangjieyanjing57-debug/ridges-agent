@@ -159,6 +159,12 @@ if a.variant != "none":
             if M.IV_GAP is None:
                 M.IV_GAP = ivsig.TableGap(os.path.join(a.model_dir, "data", "iv_sig.parquet"))
             M.IV_ADJ_1H = {"k": [(0, 1.0), (70, 1.0)], "K": v, "mu": "roll", "alt": 0.8, "clip": 1.0, "clip_lo": 0.4}
+        elif k == "iv1hwd":                 # 1h implied-vol weight v on weekdays, 0.3 on Saturday/Sunday
+            import ivsig
+            if M.IV_GAP is None:
+                M.IV_GAP = ivsig.TableGap(os.path.join(a.model_dir, "data", "iv_sig.parquet"))
+            M.IV_ADJ_1H = {"k": [(0, 1.0), (70, 1.0)], "K": v, "K_we": 0.3, "mu": "roll", "alt": 0.8, "clip": 1.0,
+                           "clip_lo": 0.4}
         elif k == "c24h":                   # original 24h crypto settings, dispersion v at 180 min and 24 h
             M.HSCALE_C24 = [(0, 1.0), (30, 1.0), (180, v), (1460, v)]
         elif k == "lo":                     # asymmetric clip of the implied-vol term (max narrowing)

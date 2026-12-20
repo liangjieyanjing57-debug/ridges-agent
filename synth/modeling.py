@@ -242,7 +242,10 @@ def _simulate(asset, start_time, time_increment=300, time_length=86_400, num_sim
                 if asset not in ("BTC", "ETH"):
                     x *= float(ivcfg.get("alt", 0.8))
                 km, kv = zip(*ivcfg.get("k", IV_PROFILE))
-                kk = float(ivcfg.get("K", 1.0)) * np.interp(mm, km, kv)
+                kw = ivcfg.get("K", 1.0)
+                if "K_we" in ivcfg and pd.Timestamp(start).dayofweek >= 5:   # Saturday / Sunday (UTC start)
+                    kw = ivcfg["K_we"]
+                kk = float(kw) * np.interp(mm, km, kv)
                 cum = cum * np.exp(0.5 * kk * x)[None, :]
     k = time_increment // 60
     cum = cum[:, ::k]
