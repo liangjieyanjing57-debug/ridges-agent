@@ -36,6 +36,8 @@ EQ_24H = {"XAU", "SP500", "NVDAX", "GOOGLX", "TSLAX", "AAPLX", "WTIOIL", "SPCX"}
 # 0.45, no horizon scale). Official replay, 13 blocks 2026-12-12..18: original -0.09 in total, the tuned settings -5.45
 # (last of 189 on the 2026-12-16 12:00Z block with -7.84; tuned won 7 of 13 blocks but lost big on Dec 16-17).
 CRYPTO_24H_ORIGINAL = True
+# Share of the 24h crypto paths drawn from the tuned settings (the rest from the original ones); 0 = original only.
+BLEND_24H_CRYPTO = 0.0
 HSCALE_EQ_24H = [(0, 0.9), (5, 0.9), (30, 1.0), (1460, 1.0)]
 # Equity-type assets barely move on weekends (UTC Sat/Sun): narrower by the share of the horizon that is weekend.
 # synth/bx_eq3.py (2026-12-11..17): 24h_eq weekend rows -0.103 -> +0.017, all rows -0.033 -> +0.004 (rank ~109 -> ~39 of 202).
@@ -111,10 +113,28 @@ def _ewma(x, hl):
 
 def simulate(asset, start_time, time_increment=300, time_length=86_400, num_simulations=1000, context_prices=None,
              extra_steps=0, seed=None):
+    w = BLEND_24H_CRYPTO if (time_length == 86400 and asset not in EQ_24H) else 0.0
+    if not 0.0 < w < 1.0:
+        return _simulate(asset, start_time, time_increment, time_length, num_simulations, context_prices,
+                         extra_steps, seed)
+    n_t = int(round(num_simulations * w))
+    s0 = abs(hash((asset, str(start_time)))) % (2**32) if seed is None else int(seed)
+    a = _simulate(asset, start_time, time_increment, time_length, num_simulations - n_t, context_prices,
+                  extra_steps, s0, c24=True)
+    b = _simulate(asset, start_time, time_increment, time_length, n_t, context_prices, extra_steps,
+                  (s0 + 1) % (2**32), c24=False)
+    return (start_time, time_increment, *a[2:], *b[2:])
+
+
+def _simulate(asset, start_time, time_increment=300, time_length=86_400, num_simulations=1000, context_prices=None,
+              extra_steps=0, seed=None, c24=None):
     """Paths start at the scored price P(T) (close of the candle opening at T): step t of the simulation is the
     1-minute return of the candle opening at last_context_minute + t, so the scored candles T+1..T+h are modelled
     with their own time-of-day volatility."""
     rng = np.random.default_rng(abs(hash((asset, str(start_time)))) % (2**32) if seed is None else seed)
+    if c24 is None:
+        c24 = CRYPTO_24H_ORIGINAL
+    c24 = bool(c24) and time_length == 86400 and asset not in EQ_24H
     close = context_prices["close"] if isinstance(context_prices, pd.DataFrame) else context_prices
     close = close.ffill().dropna()
     last = float(close.iloc[-1])
@@ -136,7 +156,6 @@ def simulate(asset, start_time, time_increment=300, time_length=86_400, num_simu
         shocks = rng.standard_normal((num_simulations, n_steps_min)) * 5e-4
     else:
         di = pd.DatetimeIndex(idx)
-        c24 = CRYPTO_24H_ORIGINAL and time_length == 86400 and asset not in EQ_24H
         dow = bool(DOW_SEASON.get(time_length, False)) and not c24
         hours = np.asarray(di.hour) + (24 * _closed(di, asset) if dow else 0)
         mins = np.asarray(di.minute)
@@ -189,7 +208,7 @@ def simulate(asset, start_time, time_increment=300, time_length=86_400, num_simu
         m_wd, s_wd = zip(*HSCALE_EQ_24H)
         m_we, s_we = zip(*HSCALE_EQ_24H_WEEKEND)
         cum = cum * (f * np.interp(mm, m_we, s_we) + (1 - f) * np.interp(mm, m_wd, s_wd))[None, :]
-    elif HSCALE.get(time_length) and not (CRYPTO_24H_ORIGINAL and time_length == 86400):
+    elif HSCALE.get(time_length) and not c24:
         m, sc = zip(*HSCALE[time_length])
         cum = cum * np.interp(mm, m, sc)[None, :]
     k = time_increment // 60

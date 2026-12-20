@@ -84,6 +84,8 @@ if a.variant != "none":
     # generic modifiers: "<base>+hN=v+pv=v+we_hN=v+feat=1" (hN: dispersion scale at horizon N minutes for this pot)
     base_variant, *mods = a.variant.split("+")
     a.variant_full, a.variant = a.variant, base_variant
+    if base_variant.startswith("cur"):      # "cur*" keeps meaning the tuned 24h crypto settings (deployed 2026-12-19)
+        M.CRYPTO_24H_ORIGINAL = False
     if a.variant == "old":
         M.HALFLIFE_MIN[3600] = 45.0; M.PATH_VOL_SD[3600] = 0.45; M.MINUTE_SEASON = {3600: False, 86400: True}
         M.TWO_SPEED = {}; M.HSCALE = {k: v for k, v in M.HSCALE.items() if k != 3600}
@@ -99,7 +101,7 @@ if a.variant != "none":
         M.HALFLIFE_MIN[3600] = 90.0; M.PATH_VOL_SD[3600] = 0.2; M.MINUTE_SEASON = {3600: True, 86400: True}
         M.TWO_SPEED = {3600: (10.0, 20.0, 240.0)}; M.FEAT_SHORT = {3600: True}
         M.HSCALE = dict(M.HSCALE); M.HSCALE[3600] = [(0, 1.05), (5, 1.05), (15, 0.9), (30, 0.9), (60, 0.95), (70, 0.95)]
-    elif a.variant == "cur":                # deployed settings as they are in modeling.py
+    elif a.variant in ("cur", "dep"):       # cur: tuned 24h crypto; dep: modeling.py defaults as they are
         pass
     elif a.variant == "cur_pv45":           # deployed, but fatter path-vol mixing for 24h (0.45)
         M.PATH_VOL_SD[86400] = 0.45
@@ -144,10 +146,13 @@ if a.variant != "none":
                 M.HSCALE = dict(M.HSCALE); M.HSCALE[tl_] = _set(M.HSCALE.get(tl_, [(0, 1.0), (70 if tl_ == 3600 else 1460, 1.0)]), int(k[1:]), v)
         elif k == "pv":
             M.PATH_VOL_SD[tl_] = v
+        elif k == "bl":                     # share of 24h crypto paths from the tuned settings, rest original
+            M.BLEND_24H_CRYPTO = v
         elif k == "feat":
             M.FEAT_SHORT = {**M.FEAT_SHORT, tl_: bool(v)}
     print("variant", a.variant_full, "HSCALE", M.HSCALE.get(tl_), "EQ", M.HSCALE_EQ_24H, "WE", M.HSCALE_EQ_24H_WEEKEND,
-          "PV", M.PATH_VOL_SD, flush=True)
+          "PV", M.PATH_VOL_SD, "C24ORIG", getattr(M, "CRYPTO_24H_ORIGINAL", None), "BL", getattr(M, "BLEND_24H_CRYPTO", None),
+          flush=True)
     data = Path(a.data)
     closes = {}
     for f in glob.glob(str(data / "binance/*.parquet")):
