@@ -1,0 +1,63 @@
+# Offline BX block replays of our model (official SN50 scoring code, kept encrypted in synth/vendor.enc).
+# Jobs come from synth/REPLAY_JOBS.json: [{"pot": "1h", "block": "2026-12-10T12:00:00Z", "variants": "tuned old"}, ...]
+# Needs the repository secret SN50_VENDOR_KEY. Triggered by editing synth/REPLAY_JOBS.json.
+name: synth-replay
+on:
+  push:
+    branches: [main]
+    paths: [synth/REPLAY_JOBS.json]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      jobs: ${{ steps.p.outputs.jobs }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: p
+        run: echo "jobs=$(python3 -c 'import json;print(json.dumps(json.load(open("synth/REPLAY_JOBS.json"))))')" >> "$GITHUB_OUTPUT"
+  replay:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        job: ${{ fromJson(needs.plan.outputs.jobs) }}
+    env:
+      POT: ${{ matrix.job.pot }}
+      BLOCKS: ${{ matrix.job.block }}
+      LOOKBACK: "10"
+      BINANCE_API_HOST: https://data-api.binance.vision
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q numpy pandas pyarrow
+      - name: decrypt scoring code
+        env:
+          KEY: ${{ secrets.SN50_VENDOR_KEY }}
+        run: |
+          [ -n "$KEY" ] || { echo "secret SN50_VENDOR_KEY is not set"; exit 1; }
+          mkdir -p "$RUNNER_TEMP/vendor"
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in synth/vendor.enc -pass env:KEY | tar xz -C "$RUNNER_TEMP/vendor"
+      - name: fetch public data
+        run: python synth/replay_data.py
+      - name: build
+        run: python -I synth/replay_drive.py build --vendor "$RUNNER_TEMP/vendor" --data "$PWD/replay_data" --work "$PWD/work" --pot "$POT" --blocks "$BLOCKS"
+      - name: score
+        env:
+          BX_MIX_WORKERS: "4"
+        run: |
+          for v in ${{ matrix.job.variants }}; do
+            python -I synth/replay_drive.py score --vendor "$RUNNER_TEMP/vendor" --work "$PWD/work" --pot "$POT" --block "$BLOCKS" \
+              --variant "$v" --model-dir "$PWD/synth" --data "$PWD/replay_data" 2>&1 | grep -E "OURS|scored in|variant|credit vs published|Error|Traceback" || true
+          done
