@@ -21,4 +21,6 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -q numpy pandas pyarrow
-      - run: python "synth/$(head -1 synth/BX_SCRIPT 2>/dev/null || echo bx_backtest.py)"
+      - run: |
+          set -a; [ -f synth/BX_ENV ] && . synth/BX_ENV; set +a
+          python "synth/$(head -1 synth/BX_SCRIPT 2>/dev/null || echo bx_backtest.py)"
