@@ -14,6 +14,11 @@ import numpy as np
 import pandas as pd
 
 CONTEXT_DAYS = 30
+# time_length -> True: remove the mean of the bootstrapped standardised residuals, so the simulation really has the
+# zero drift the docstring promises. Without it, a trending 30-day context leaks into the paths as drift
+# (live 24h rows 2026-12-17..19: mean forecast z +0.23 at 24 h vs about 0 for the field and the leaders).
+# Off by default (research flag) until the OOS check.
+DEMEAN_RESID = {}
 
 # 1h settings chosen on the SN50 BX backtest vs the field (synth/bx_backtest.py, 2026-12-13..17 public data):
 # mean excess log score vs the field median -0.0238 (old) -> -0.0003 (rank ~51 of 223 keys).
@@ -285,6 +290,8 @@ def _simulate(asset, start_time, time_increment=300, time_length=86_400, num_sim
             cur = float(np.clip(_ewma(z ** 2, hl), 0.25, 6.0))
             var_level = 1.0 + (cur - 1.0) * np.exp(-t / tau)
         resid = np.clip(z, -12, 12)
+        if DEMEAN_RESID.get(time_length):
+            resid = resid - resid.mean()
         resid = resid / (resid.std() + 1e-12)
         fut = last_ts + pd.to_timedelta(t, unit="min")
         fh = np.asarray(fut.hour) + (24 * _closed(fut, asset) if dow else 0)
