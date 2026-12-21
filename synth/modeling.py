@@ -56,7 +56,9 @@ HSCALE_C24 = [(0, 1.0), (30, 1.0), (180, 0.9), (1460, 0.9)]   # dispersion scale
 # everywhere, "K": skewness per unit of -rrz, "cap": max |skewness|, "k": [(minute, weight)...]}.
 SKEW_GAP = None
 SKEW_24H = None
-IV_ADJ_1H = {"k": [(0, 1.0), (70, 1.0)], "K": 0.6, "K_we": 0.3, "mu": "roll", "alt": 0.8, "clip": 1.0, "clip_lo": 0.4}
+# 2026-12-21 out-of-sample check (blocks 2026-12-18T12..19T12, after the design data): no signal -0.49 in total,
+# weight 0.3 -1.18, weekday 0.6 / weekend 0.3 -2.40 (ranks 199-208 of ~205). Off again.
+IV_ADJ_1H = None
 HSCALE_EQ_24H = [(0, 0.9), (5, 0.9), (30, 1.0), (1460, 1.0)]
 # Equity-type assets barely move on weekends (UTC Sat/Sun): narrower by the share of the horizon that is weekend.
 # synth/bx_eq3.py (2026-12-11..17): 24h_eq weekend rows -0.103 -> +0.017, all rows -0.033 -> +0.004 (rank ~109 -> ~39 of 202).
