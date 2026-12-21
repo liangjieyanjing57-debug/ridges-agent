@@ -19,6 +19,12 @@ CONTEXT_DAYS = 30
 # (live 24h rows 2026-12-17..19: mean forecast z +0.23 at 24 h vs about 0 for the field and the leaders).
 # Off by default (research flag) until the OOS check.
 DEMEAN_RESID = {}
+# Research flags (off by default). GLOBAL_SCALE: time_length -> multiplier on every shock (whole distribution width).
+# TAIL_MIX: time_length -> (w, k): a share w of paths gets k times the volatility (fat tails without widening the
+# core). Motivated by the 2026-12-21 study of the young top earners: BX credit pays asymmetrically (small losses in
+# quiet blocks, very large credit in the few blocks with big moves where the field has little mass).
+GLOBAL_SCALE = {}
+TAIL_MIX = {}
 
 # 1h settings chosen on the SN50 BX backtest vs the field (synth/bx_backtest.py, 2026-12-13..17 public data):
 # mean excess log score vs the field median -0.0238 (old) -> -0.0003 (rank ~51 of 223 keys).
@@ -302,6 +308,13 @@ def _simulate(asset, start_time, time_increment=300, time_length=86_400, num_sim
         pv = np.exp(rng.normal(0, 0.45 if c24 else PATH_VOL_SD.get(time_length, 0.2), size=(num_simulations, 1)))
         pv = pv / np.sqrt(np.mean(pv ** 2))
         shocks = draws * step_sig[None, :] * pv
+        if GLOBAL_SCALE.get(time_length):
+            shocks = shocks * float(GLOBAL_SCALE[time_length])
+        if TAIL_MIX.get(time_length):
+            w_, k_ = TAIL_MIX[time_length]
+            nt = int(round(float(w_) * num_simulations))
+            if nt > 0:
+                shocks[:nt] = shocks[:nt] * float(k_)
     cum = np.concatenate([np.zeros((num_simulations, 1)), np.cumsum(shocks, axis=1)], axis=1)
     cum = cum[:, d:] - cum[:, [d]]
     mm = np.arange(cum.shape[1])

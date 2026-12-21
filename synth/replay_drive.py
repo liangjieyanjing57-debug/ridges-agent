@@ -139,6 +139,10 @@ if a.variant != "none":
     tl_ = 3600 if COMP == "1h" else 86400
     for m in mods:
         k, v = m.split("=")
+        if k == "tm":                       # tail mix "w:k": share w of paths with k times the volatility
+            w_, k_ = (float(x) for x in v.split(":"))
+            M.TAIL_MIX = {**M.TAIL_MIX, tl_: (w_, k_)}
+            continue
         if k == "ts":
             M.TWO_SPEED = {**M.TWO_SPEED, tl_: tuple(float(x) for x in v.split(":"))}
             continue
@@ -188,6 +192,8 @@ if a.variant != "none":
             M.BLEND_24H_CRYPTO = v
         elif k == "feat":
             M.FEAT_SHORT = {**M.FEAT_SHORT, tl_: bool(v)}
+        elif k == "sc":                     # global width multiplier for this pot
+            M.GLOBAL_SCALE = {**M.GLOBAL_SCALE, tl_: v}
         elif k == "dm":                     # zero-mean bootstrap residuals (no drift leak from the context trend)
             M.DEMEAN_RESID = {**M.DEMEAN_RESID, tl_: bool(v)}
     if (getattr(M, "IV_ADJ_24H", None) or getattr(M, "IV_ADJ_1H", None)) and getattr(M, "IV_GAP", None) is None:
