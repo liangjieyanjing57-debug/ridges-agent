@@ -1,17 +1,12 @@
 [
 {
 "pot": "24h_eq",
-"block": "2026-12-12T00:00:00Z",
-"variants": "dep dep+sc=0.5+win=0:12 dep+sc=0.5+win=-24:0 dep+sc=0.5+win=-96:-24"
-},
-{
-"pot": "24h_eq",
-"block": "2026-12-13T00:00:00Z",
-"variants": "dep dep+sc=0.5+win=0:12 dep+sc=0.5+win=-24:0 dep+sc=0.5+win=-96:-24"
-},
-{
-"pot": "24h_eq",
 "block": "2026-12-15T00:00:00Z",
-"variants": "dep dep+sc=0.5+win=0:12 dep+sc=0.5+win=-24:0 dep+sc=0.5+win=-96:-24"
+"variants": "dep dep+sc=0.5+win=-48:-24 dep+sc=0.5+win=-72:-48 dep+sc=0.5+win=-96:-72"
+},
+{
+"pot": "24h_eq",
+"block": "2026-12-16T12:00:00Z",
+"variants": "dep dep+sc=0.5+win=-48:-24 dep+sc=0.5+win=-72:-48 dep+sc=0.5+win=-96:-72"
 }
 ]
