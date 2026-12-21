@@ -86,6 +86,8 @@ if a.variant != "none":
     a.variant_full, a.variant = a.variant, base_variant
     if base_variant.startswith(("tuned", "old")):   # research bases from before the 1h implied-vol signal
         M.IV_ADJ_1H = None
+        if base_variant != "tuned_feat":            # and without the short-term range/trades features (default since df13b37)
+            M.FEAT_SHORT = {}
     if base_variant.startswith("cur"):      # "cur*" keeps meaning the tuned 24h crypto settings (deployed 2026-12-19)
         M.CRYPTO_24H_ORIGINAL = False; M.IV_ADJ_24H = None; M.IV_ADJ_1H = None   # (implied vol only via +iv=K)
     if a.variant == "old":

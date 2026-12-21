@@ -2,16 +2,16 @@
 {
 "pot": "1h",
 "block": "2026-12-18T12:00:00Z",
-"variants": "tuned_feat dep+iv1h=0.3 dep dep+iv1h=0.6"
+"variants": "old tuned"
 },
 {
 "pot": "1h",
 "block": "2026-12-19T00:00:00Z",
-"variants": "tuned_feat dep+iv1h=0.3 dep dep+iv1h=0.6"
+"variants": "old tuned"
 },
 {
 "pot": "1h",
 "block": "2026-12-19T12:00:00Z",
-"variants": "tuned_feat dep+iv1h=0.3 dep dep+iv1h=0.6"
+"variants": "old tuned"
 }
 ]
