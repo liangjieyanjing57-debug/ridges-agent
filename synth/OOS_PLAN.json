@@ -1,0 +1,8 @@
+{
+ "note": "champion = dep (deployed). Challengers are pre-registered; change only with the user's OK.",
+ "pots": {
+  "1h": "dep old",
+  "24h_crypto": "dep orig",
+  "24h_eq": "dep dep+pv=0.45"
+ }
+}
