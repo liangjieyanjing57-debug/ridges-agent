@@ -183,6 +183,26 @@ def _eq_boost(fut, asset):
     return f
 
 
+# Closed-market variance (research; off when empty): per-minute variance factor on minutes when the market behind an
+# equity-type 24h asset is shut, split by Saturday / Sunday / holiday (incl. after an early close). Public data
+# 2026-12-12 and 12-19 (synth/eq_spike.py): Saturday blocks were won by keys at 0.45-0.6x the field's width (+7.7 and
+# +12.1 nats) while realised moves stayed inside |z| < 0.4; Sundays held reopen jumps (CME 23:00 UTC, xStock moves).
+CLOSED_VAR_K = {}
+
+
+def _closed_var(fut, asset):
+    fut = pd.DatetimeIndex(fut)
+    f = np.ones(len(fut))
+    if not CLOSED_VAR_K or asset not in EQ_24H:
+        return f
+    cl = _closed(fut, asset)
+    dow = np.asarray(fut.dayofweek)
+    f[cl & (dow == 5)] = float(CLOSED_VAR_K.get("sat", 1.0))
+    f[cl & (dow == 6)] = float(CLOSED_VAR_K.get("sun", 1.0))
+    f[cl & (dow < 5)] = float(CLOSED_VAR_K.get("hol", CLOSED_VAR_K.get("sat", 1.0)))
+    return f
+
+
 def _feature_short(ctx, idx, z, var_scale, hours, w=15):
     """Predicted mean of de-seasonalised squared 1-minute returns over the next w minutes."""
     try:
@@ -304,6 +324,8 @@ def _simulate(asset, start_time, time_increment=300, time_length=86_400, num_sim
         step_sig = np.sqrt(overall * season[fh] * ms[np.asarray(fut.minute)] * var_level)
         if time_length == 86400 and asset in EQ_24H:
             step_sig = step_sig * np.sqrt(_eq_boost(fut, asset))
+            if CLOSED_VAR_K:
+                step_sig = step_sig * np.sqrt(_closed_var(fut, asset))
         draws = resid[rng.integers(0, resid.size, size=(num_simulations, n_steps_min))]
         pv = np.exp(rng.normal(0, 0.45 if c24 else PATH_VOL_SD.get(time_length, 0.2), size=(num_simulations, 1)))
         pv = pv / np.sqrt(np.mean(pv ** 2))

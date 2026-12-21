@@ -196,6 +196,8 @@ if a.variant != "none":
             M.GLOBAL_SCALE = {**M.GLOBAL_SCALE, tl_: v}
         elif k == "dm":                     # zero-mean bootstrap residuals (no drift leak from the context trend)
             M.DEMEAN_RESID = {**M.DEMEAN_RESID, tl_: bool(v)}
+        elif k in ("cs", "cu", "ch"):       # closed-market variance factor: Saturday / Sunday / holiday (equity-type 24h)
+            M.CLOSED_VAR_K = {**M.CLOSED_VAR_K, {"cs": "sat", "cu": "sun", "ch": "hol"}[k]: v}
     if (getattr(M, "IV_ADJ_24H", None) or getattr(M, "IV_ADJ_1H", None)) and getattr(M, "IV_GAP", None) is None:
         import ivsig
         M.IV_GAP = ivsig.TableGap(os.path.join(a.model_dir, "data", "iv_sig.parquet"))
