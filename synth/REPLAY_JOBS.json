@@ -1,17 +1,32 @@
 [
 {
-"pot": "1h",
+"pot": "24h_crypto",
 "block": "2026-12-18T12:00:00Z",
-"variants": "old tuned"
+"variants": "dep orig"
 },
 {
-"pot": "1h",
+"pot": "24h_crypto",
 "block": "2026-12-19T00:00:00Z",
-"variants": "old tuned"
+"variants": "dep orig"
 },
 {
-"pot": "1h",
+"pot": "24h_crypto",
 "block": "2026-12-19T12:00:00Z",
-"variants": "old tuned"
+"variants": "dep orig"
+},
+{
+"pot": "24h_eq",
+"block": "2026-12-18T12:00:00Z",
+"variants": "dep dep+pv=0.45 dep+h1440=1.15"
+},
+{
+"pot": "24h_eq",
+"block": "2026-12-19T00:00:00Z",
+"variants": "dep dep+pv=0.45 dep+h1440=1.15"
+},
+{
+"pot": "24h_eq",
+"block": "2026-12-19T12:00:00Z",
+"variants": "dep dep+pv=0.45 dep+h1440=1.15"
 }
 ]
