@@ -172,6 +172,10 @@ if a.variant != "none":
             M.SKEW_24H = {**(M.SKEW_24H or {"cap": 0.45}), ("const" if k == "sk" else "K"): v}
             if k == "skrr" and M.SKEW_GAP is None:
                 M.SKEW_GAP = ivsig.SkewTable(os.path.join(a.model_dir, "data", "skew_sig.parquet"))
+        elif k == "edgar":                  # variance factor after material SEC filings (equity-type 24h)
+            import ivsig
+            M.EDGAR_K = v
+            M.EDGAR_EVENTS = ivsig.EdgarTable(os.path.join(a.model_dir, "data", "edgar_events.parquet"))
         elif k == "eqmon":                  # variance factor for the first session after a closure (equity-type 24h)
             M.EQ_REOPEN_K = v
         elif k == "eqev":                   # variance factor after NFP / CPI / FOMC / quad witching (equity-type 24h)

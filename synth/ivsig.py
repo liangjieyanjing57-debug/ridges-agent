@@ -232,3 +232,17 @@ class SkewTable:
             return None
         v = self.t.iloc[i].get(f"rrz_{src}")
         return float(v) if v is not None and np.isfinite(v) else None
+
+
+class EdgarTable:
+    """Replay lookup of material SEC filings: (ticker, now) -> acceptance times <= now."""
+
+    def __init__(self, path):
+        t = pd.read_parquet(path)
+        t = t[t["material"]]
+        self.by = {k: sorted(pd.to_datetime(g["accept"], utc=True)) for k, g in t.groupby("ticker")}
+
+    def __call__(self, ticker, now):
+        now = pd.Timestamp(now)
+        now = now.tz_localize("UTC") if now.tzinfo is None else now
+        return [x for x in self.by.get(ticker, []) if x <= now]

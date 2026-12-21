@@ -110,11 +110,45 @@ EQ_EVENTS_UTC = ("2026-12-04 13:30", "2026-12-09 19:00", "2026-12-10 13:30", "20
                  "2027-02-11 13:30", "2027-03-10 12:30", "2027-03-17 18:00", "2027-03-19 13:30")
 
 
+# Company disclosures (research; off at 1.0): after a material SEC filing of the company behind an equity-type asset,
+# the variance of the following 24 h is multiplied by up to EDGAR_K (linearly fading to 1 over 24 h). Only filings
+# accepted before the forecast is built count. EDGAR_EVENTS(ticker, now) -> acceptance timestamps (UTC).
+# Material (pre-registered): 8-K with any item in EDGAR_ITEMS, or forms 10-Q / 10-K / NT 10-Q / NT 10-K.
+EDGAR_K = 1.0
+EDGAR_EVENTS = None
+EQ_TICKER = {"NVDAX": "NVDA", "GOOGLX": "GOOGL", "AAPLX": "AAPL", "TSLAX": "TSLA"}
+EDGAR_ITEMS = {"1.01", "1.02", "1.03", "2.01", "2.02", "2.03", "2.05", "2.06", "3.01", "3.03", "4.01", "4.02",
+               "7.01", "8.01"}
+
+
+def edgar_material(form, items):
+    form = str(form).upper()
+    if form in ("10-Q", "10-K", "NT 10-Q", "NT 10-K"):
+        return True
+    return form in ("8-K", "8-K/A") and bool(set(str(items).replace(" ", "").split(",")) & EDGAR_ITEMS)
+
+
 def _eq_boost(fut, asset):
     """Per-minute variance factor for scheduled risk (see EQ_REOPEN_K / EQ_EVENT_K)."""
     f = np.ones(len(fut))
-    if asset not in EQ_24H or (EQ_REOPEN_K == 1.0 and EQ_EVENT_K == 1.0):
+    if asset not in EQ_24H or (EQ_REOPEN_K == 1.0 and EQ_EVENT_K == 1.0 and EDGAR_K == 1.0):
         return f
+    if EDGAR_K != 1.0 and EDGAR_EVENTS is not None and asset in EQ_TICKER:
+        now = pd.Timestamp(pd.DatetimeIndex(fut)[0])
+        try:
+            evs = EDGAR_EVENTS(EQ_TICKER[asset], now) or []
+        except Exception:
+            evs = []
+        futi = pd.DatetimeIndex(fut)
+        for t0 in evs:
+            t0 = pd.Timestamp(t0)
+            t0 = t0.tz_localize("UTC") if t0.tzinfo is None else t0
+            if t0 > now or now - t0 > pd.Timedelta(hours=24):
+                continue
+            age = np.asarray((futi - t0) / pd.Timedelta(hours=24), dtype=float)
+            f = np.maximum(f, 1.0 + (EDGAR_K - 1.0) * np.clip(1.0 - age, 0.0, 1.0))
+        if EQ_REOPEN_K == 1.0 and EQ_EVENT_K == 1.0:
+            return f
     fut = pd.DatetimeIndex(fut)
     tmin = fut[0].floor("D") - pd.Timedelta(days=1)
     tmax = fut[-1].ceil("D")
