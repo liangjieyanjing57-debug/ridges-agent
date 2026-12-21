@@ -61,13 +61,15 @@ for a in HL_MAP:
     j = pd.concat([PX[a].rename("px"), HLC[a].rename("hl")], axis=1).dropna()
     r = np.log(j).diff().dropna()
     cl = M._closed(r.index, a)
-    for name, m in (("closed", cl), ("open", ~cl)):
+    clj = M._closed(j.index, a)
+    gap = np.abs(np.log(j["hl"] / j["px"]).to_numpy()) * 1e4
+    for name, m, mj in (("closed", cl, clj), ("open", ~cl, ~clj)):
         if m.sum() < 60:
             continue
         rr = r[m]
         rec.append(dict(asset=a, part=name, minutes=int(m.sum()), sd_px=rr["px"].std() * 1e4, sd_hl=rr["hl"].std() * 1e4,
                         zero_px=(rr["px"] == 0).mean(), zero_hl=(rr["hl"] == 0).mean(), corr=rr["px"].corr(rr["hl"]),
-                        lvl_gap_bp=float((np.log(j["hl"] / j["px"])[m.reindex(j.index, fill_value=False)]).abs().median() * 1e4)))
+                        lvl_gap_bp=float(np.median(gap[mj]))))
 R = pd.DataFrame(rec)
 R["ratio_hl_px"] = R["sd_hl"] / R["sd_px"]
 print(R.round(3).to_string())
