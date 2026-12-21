@@ -10,10 +10,14 @@ for a, q in Q.items():
     u = ("https://api.gdeltproject.org/api/v2/doc/doc?" + urllib.parse.urlencode(
         {"query": q + " sourcelang:english", "mode": "timelinevolraw", "format": "json",
          "startdatetime": "20261115000000", "enddatetime": "20261221000000"}))
-    try:
-        js = json.loads(urllib.request.urlopen(urllib.request.Request(u, headers={"User-Agent": "sn50-research"}), timeout=120).read())
-    except Exception as e:
-        print("GDELT_ERR", a, type(e).__name__, str(e)[:150]); continue
+    js = None
+    for k in range(6):
+        try:
+            js = json.loads(urllib.request.urlopen(urllib.request.Request(u, headers={"User-Agent": "sn50-research"}), timeout=120).read()); break
+        except Exception as e:
+            print("GDELT_RETRY", a, k, type(e).__name__, str(e)[:80], flush=True); time.sleep(45 * (k + 1))
+    if js is None:
+        print("GDELT_ERR", a); continue
     ser = js["timeline"][0]["data"]
     n = pd.Series([x["value"] for x in ser], index=pd.to_datetime([x["date"] for x in ser], utc=True)).sort_index()
     print("GDELT", a, "bins", len(n), n.index.min(), n.index.max(), "median/15min", float(n.median()))
@@ -36,4 +40,4 @@ for a, q in Q.items():
     a1, _ = r2f(["x1"]); a2, b2 = r2f(["x1", "x2"])
     print(f"RESULT {a} days {len(g)} corr(news, rv) {g[['x2','y']].corr().iloc[0,1]:+.2f} | R2 prev-day {a1:.2f} -> +news {a2:.2f} (news coef {b2[-1]:+.2f})")
     out.append(g.assign(asset=a))
-    time.sleep(6)
+    time.sleep(30)
