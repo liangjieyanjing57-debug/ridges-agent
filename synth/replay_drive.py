@@ -137,6 +137,16 @@ if a.variant != "none":
             d[0] = v
         return sorted(d.items())
     tl_ = 3600 if COMP == "1h" else 86400
+    # research: "+win=a:b" applies the other modifiers only to our forecasts for rounds starting in
+    # [b0 + a h, b0 + b h); every other round keeps the base settings (which rounds move this block's credit?)
+    import copy
+    win = None
+    for m in list(mods):
+        if m.startswith("win="):
+            win = tuple(float(x) for x in m[4:].split(":")); mods.remove(m)
+    _snap = lambda: {k: copy.deepcopy(v) for k, v in vars(M).items()
+                     if k.isupper() and isinstance(v, (dict, list, tuple, float, int, bool, str, type(None)))}
+    base_state = _snap() if win else None
     for m in mods:
         k, v = m.split("=")
         if k == "tm":                       # tail mix "w:k": share w of paths with k times the volatility
@@ -201,6 +211,7 @@ if a.variant != "none":
     if (getattr(M, "IV_ADJ_24H", None) or getattr(M, "IV_ADJ_1H", None)) and getattr(M, "IV_GAP", None) is None:
         import ivsig
         M.IV_GAP = ivsig.TableGap(os.path.join(a.model_dir, "data", "iv_sig.parquet"))
+    mod_state = _snap() if win else None
     print("variant", a.variant_full, "HSCALE", M.HSCALE.get(tl_), "EQ", M.HSCALE_EQ_24H, "WE", M.HSCALE_EQ_24H_WEEKEND,
           "PV", M.PATH_VOL_SD, "C24ORIG", getattr(M, "CRYPTO_24H_ORIGINAL", None), "BL", getattr(M, "BLEND_24H_CRYPTO", None),
           flush=True)
@@ -229,6 +240,9 @@ if a.variant != "none":
         ctx = ctx.copy(); ctx.index = pd.to_datetime(ctx.index, unit="s", utc=True)
         if isinstance(ctx, pd.Series):
             ctx = ctx.to_frame("close")
+        if win:
+            for k_, v_ in (mod_state if b0 + win[0] * 3600 <= T < b0 + win[1] * 3600 else base_state).items():
+                setattr(M, k_, v_)
         out = M.simulate(aa, dt.datetime.fromtimestamp(T, dt.timezone.utc).isoformat(), ti, tl, 1000, ctx, seed=T % (2**31))
         cnt = D.counts_from_paths(np.array(out[2:]), s, COMP)
         rows.append((COMP, aa, T, 999, "SYNTH_TEST", int(cnt[0].sum()), np.ascontiguousarray(cnt).tobytes(), "spool"))
