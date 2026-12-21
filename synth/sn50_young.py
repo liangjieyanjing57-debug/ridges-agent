@@ -39,8 +39,8 @@ def unix(col):
 # ---------------- Part A ----------------
 cur = rpq("bx_pot_credit/current.parquet")
 print("current cols", list(cur.columns))
-blk_now = int(cur["chain_block"].max()) if "chain_block" in cur.columns else None
-cur["age_d"] = (blk_now - cur["reg_block"].astype(int)) / 7200.0 if blk_now else np.nan
+blk_now = float(pd.to_numeric(cur["chain_block"], errors="coerce").max())
+cur["age_d"] = (blk_now - pd.to_numeric(cur["reg_block"], errors="coerce")) / 7200.0
 tot = cur.groupby("uid").agg(contrib=("contribution", "sum"), age_d=("age_d", "first"),
                              hotkey=("hotkey", "first") if "hotkey" in cur.columns else ("uid", "first"))
 tot["usd_day"] = tot["contrib"] / tot["contrib"].sum() * MINER_USD
