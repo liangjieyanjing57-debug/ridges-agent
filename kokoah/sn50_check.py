@@ -26,6 +26,61 @@ def load_latest():
     return out
 
 
+# Scoring rules as read in the official scoring code on 2026-12-22 (bx / bx_density / bx_data), as they appear in blocks_meta.
+RULES_READ_2026_12_22 = {"value_fn": "mixture", "absent_fit": "median", "min_fit_share": 0.041667, "pub_min_fit_share": 0.5,
+                         "recent_fit_share": 0.5, "thin_eval_share": 0.5, "lam_pub": 1000.0, "mix_iters": "2000/800",
+                         "nco": 2048.0, "spec_sigma": True}
+ROWS_FIT_READ_2026_12_22 = {"1h": 5737, "24h_crypto": 1307, "24h_eq": 2088}
+
+
+def load_prev():
+    """sn50_bx.json of the stats snapshot before the newest one (None if unavailable)."""
+    try:
+        hs = subprocess.run(["git", "log", "--format=%h", "-2", BRANCH, "--", "stats/latest.tgz"], capture_output=True,
+                            text=True, check=True).stdout.split()
+        if len(hs) < 2:
+            return None
+        raw = subprocess.run(["git", "show", f"{hs[1]}:stats/latest.tgz"], capture_output=True, check=True).stdout
+        with tarfile.open(fileobj=io.BytesIO(raw), mode="r:gz") as tf:
+            for m in tf.getmembers():
+                if m.name.split("/")[-1] == "sn50_bx.json":
+                    return json.load(tf.extractfile(m))
+    except Exception:
+        return None
+    return None
+
+
+def _same(a, b):
+    if isinstance(a, (int, float)) and isinstance(b, (int, float)) and not isinstance(a, bool) and not isinstance(b, bool):
+        return abs(float(a) - float(b)) <= 1e-6 * max(1.0, abs(float(b)))
+    return str(a).lower() == str(b).lower()
+
+
+def rules_check(bx, prev):
+    """{now, changed_vs_prev, differs_from_read_2026_12_22, err}: scoring settings of each pot's newest scored block."""
+    now = (bx or {}).get("rules")
+    res = {"now": now, "changed_vs_prev": [], "differs_from_read_2026_12_22": []}
+    if not now:
+        res["err"] = (bx or {}).get("rules_err") or "no rules in sn50_bx.json"
+        return res
+    before = (prev or {}).get("rules") or {}
+    for pot, r in now.items():
+        ref = dict(RULES_READ_2026_12_22, rows_fit=ROWS_FIT_READ_2026_12_22.get(pot))
+        for k, v in ref.items():
+            if v is not None and not _same(r.get(k), v):
+                res["differs_from_read_2026_12_22"].append(f"{pot}.{k}: {r.get(k)} (read: {v})")
+        pb = before.get(pot)
+        if pb:
+            for k in list(RULES_READ_2026_12_22) + ["rows_fit"]:
+                if not _same(r.get(k), pb.get(k)):
+                    res["changed_vs_prev"].append(f"{pot}.{k}: {pb.get(k)} -> {r.get(k)}")
+            if set(r.get("final_override_last12") or []) - set(pb.get("final_override_last12") or []):
+                res["changed_vs_prev"].append(f"{pot}.final_override new: {sorted(set(r['final_override_last12']) - set(pb.get('final_override_last12') or []))}")
+    if not before:
+        res["prev"] = "no previous rules snapshot (first run with rules)"
+    return res
+
+
 def summarise(d):
     w, cg, bx = d.get("wallet.json", {}), d.get("coingecko.json", {}), d.get("sn50_bx.json", {})
     res = {"missing": [n for n in NAMES if n not in d]}
@@ -74,4 +129,6 @@ def summarise(d):
 
 
 if __name__ == "__main__":
-    print("SN50CHECK", json.dumps(summarise(load_latest()), ensure_ascii=False, default=str))
+    latest = load_latest()
+    print("SN50CHECK", json.dumps(summarise(latest), ensure_ascii=False, default=str))
+    print("SN50RULES", json.dumps(rules_check(latest.get("sn50_bx.json"), load_prev()), ensure_ascii=False, default=str))

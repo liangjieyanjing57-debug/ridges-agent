@@ -87,6 +87,44 @@ try:
     out["coverage_at"] = cl.get("at") if isinstance(cl, dict) else None
 except Exception as e:
     out["coverage_err"] = repr(e)[:300]
+# Scoring settings published with every block (blocks_meta.parquet). The monitor compares them with the previous run
+# and with the rules read in the scoring code on 2026-12-22 (kokoah/sn50_check.py SN50RULES). User OK 2026-12-22.
+RULE_COLS = ("value_fn", "absent_fit", "min_fit_share", "pub_min_fit_share", "recent_fit_share", "thin_eval_share",
+             "lam_pub", "mix_iters", "nco", "spec_sigma", "rows_fit")
+
+
+def _norm(v):
+    if v is None:
+        return None
+    if isinstance(v, float):
+        return None if v != v else round(v, 6)
+    if isinstance(v, (bool, int, str)):
+        return v
+    try:
+        return round(float(v), 6)
+    except Exception:
+        return str(v)
+
+
+try:
+    import io
+    import pyarrow.parquet as pq
+    raw = urllib.request.urlopen(B.replace("latest/", "") + "bx_pot_credit/blocks_meta.parquet", timeout=120).read()
+    mrows = pq.read_table(io.BytesIO(raw)).to_pylist()
+    rules = {}
+    for pot in sorted({str(r.get("pot")) for r in mrows if r.get("pot") is not None}):
+        pr = sorted([r for r in mrows if str(r.get("pot")) == pot and str(r.get("skipped")).lower() not in ("true", "1")],
+                    key=lambda r: r.get("block_start") or 0)
+        if not pr:
+            continue
+        last = pr[-1]
+        rules[pot] = {"block": last.get("block_start_utc"), "status": last.get("status"),
+                      **{c: _norm(last.get(c)) for c in RULE_COLS}}
+        rules[pot]["final_override_last12"] = [f"{r.get('block_start_utc')}:{r.get('final_override')}" for r in pr[-12:]
+                                               if r.get("final_override") not in (None, "") and str(r.get("final_override")) != "nan"]
+    out["rules"] = rules
+except Exception as e:
+    out["rules_err"] = repr(e)[:300]
 os.makedirs("stats", exist_ok=True)
 json.dump(out, open("stats/sn50_bx.json", "w"), default=str)
 print("SN50BX", json.dumps(out, default=str)[:3000])
