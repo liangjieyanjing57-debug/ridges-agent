@@ -14,6 +14,10 @@ MAIN = {"XAU": ("XAU", "2025-12", 2), "SP500": ("SPY", "2026-04", 1), "NVDAX": (
         "TSLAX": ("TSLA", "2026-01", 0), "AAPLX": ("AAPL", "2026-04", 0), "WTIOIL": ("CL", "2026-04", 3), "SPCX": ("SPCX", "2026-05", 0)}
 EXTRA = {"AMZN": ("AMZN", "2026-02", 0), "META": ("META", "2026-03", 0), "MSFT": ("MSFT", "2026-04", 0), "COIN": ("COIN", "2026-02", 0), "HOOD": ("HOOD", "2026-02", 0),
          "INTC": ("INTC", "2026-02", 0), "MSTR": ("MSTR", "2026-02", 0), "QQQ": ("QQQ", "2026-04", 1), "XAG": ("XAG", "2026-01", 2), "BZ": ("BZ", "2026-04", 3)}
+MORE = {**{a: (a, m, 0) for m, q in {"2026-02": "PLTR CRCL", "2026-04": "AVGO BABA MU SNDK TSM", "2026-05": "AMD ARM BE COHR CRWV CSCO DIS FLNC HD JPM LITE MRVL NBIS ORCL QCOM RKLB UBER USAR V WDC WMT",
+        "2026-06": "AAOI ADBE ALAB AMAT ASML ASTS BMNR BX CIEN COST CRDO CRM CRWD DELL DKNG EBAY GLW GME HIMS HPE IBM IREN KLAC LLY LRCX NFLX NOW NVO ONDS RIVN SMCI ZM"}.items() for a in q.split()},
+        **{a: (a, m, 1) for a, m in (("IWM", "2026-06"), ("SOXL", "2026-05"), ("TQQQ", "2026-06"), ("XLE", "2026-06"))}, **{a: (a, m, 2) for a, m in (("XPT", "2026-01"), ("XPD", "2026-01"), ("COPPER", "2026-03"), ("XAUT", "2026-03"))}, "NATGAS": ("NATGAS", "2026-04", 3)}
+if os.environ.get("MORE") == "1": EXTRA = {**EXTRA, **MORE}
 V0, V1, V2 = (ts("2026-09-01"), ts("2026-10-01"), ts("2026-12-01")) if EQ else (ts("2026-01-01"), ts("2026-06-01"), ts("2026-12-01"))
 off = lambda a: 0 if POT == "1h" or a not in A24 else 60 * (A24.index(a) % 5)
 sec = lambda x: np.where(x.astype("int64") > 1e11, x.astype("int64") // 1000, x.astype("int64"))
@@ -149,6 +153,8 @@ def seasonal(X, y, h, step):
 HS = [int(q) for q in os.environ.get("ACC_H", ",".join(map(str, HS))).split(",")]
 VAR = json.loads(os.environ["ACC_VARIANTS"])          # {"name": {"last": 2, "cut": 45, "drop": "prefix"}}
 MIC = {a: Micro(a) for a in CR[:4] if os.path.exists(f"micro/{a}.parquet")} if any("cut" in v for v in VAR.values()) else {}; print("micro", {a: (q.n, str(pd.Timestamp(q.t0, unit="s"))[:10]) for a, q in MIC.items()}, f"{time.time()-t0:.0f}s", flush=True)
+if os.environ.get("MORE") == "1":
+    for a in ASSETS: q = PROF[a].P[-1]; print(f"  h0 profile {a:7s} cash/closed {q[20:32].mean()/q[96:144].mean():6.1f}  cash/night {q[20:32].mean()/q[2:8].mean():5.1f} bars {BARS[a].n}")
 FOLDS = [("2026-06-01", "2026-09-01"), ("2026-09-01", "2026-12-01")] if not EQ else [("2026-09-15", "2026-10-22"), ("2026-10-22", "2026-12-01")]
 for h in HS:
     res = {}; nr = rounds_of(h); fe0 = META[str(h)]["fe"]
@@ -165,7 +171,7 @@ for h in HS:
         if "g0" not in res: res["g0"] = pd.DataFrame({"i": X["_i"], "t": t, "sref": np.exp(.5 * base) * np.sqrt(h)}); G0 = g.copy(); G0S = res["g0"]["sref"].to_numpy()
         fe = fe0 + [c for c in X.columns if c.startswith(("m_", "mk_", "se_")) and not any(c.startswith(q) for q in v.get("drop", "").split(",") if q)]
         for f0, f1 in FOLDS:
-            AL = G0 & g & (t < ts(f0) - emb) & (t >= ts(v.get("tmin", "2015-01-01"))); TE = G0 & mn & (t >= ts(f0)) & (t < ts(f1) - 60 * h); p = 0
+            AL = G0 & g & (t < ts(f0) - emb) & (t >= ts(v.get("tmin", "2015-01-01"))) & (X["_i"].to_numpy() < int(v.get("assets", 999))); w0 = np.where(mn, 1., np.where(X["_i"].to_numpy() < 18, .5, v.get("wmore", .5))); TE = G0 & mn & (t >= ts(f0)) & (t < ts(f1) - 60 * h); p = 0
             for sd_ in range(int(v.get("seeds", 1))):
                 m = lgb.train({**P, "seed": sd_ + 1, **v.get("lgb", {})}, lgb.Dataset(X.loc[AL, fe], y[AL], weight=w0[AL]), int(nr * v.get("rounds", 1))); p = p + m.predict(X.loc[TE, fe]) / int(v.get("seeds", 1))
             l_ = .5 * (base[TE] + p + np.log(h)); c = cal(r[TE], l_); res.setdefault(nme, []).append(logp(r[TE], l_, c, G0S[TE])); D_ = t[TE] // 86400; res.setdefault("_d", {})[f0] = (D_, X["_i"].to_numpy()[TE])
