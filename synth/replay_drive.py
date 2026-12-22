@@ -206,6 +206,8 @@ if a.variant != "none":
             M.GLOBAL_SCALE = {**M.GLOBAL_SCALE, tl_: v}
         elif k == "dm":                     # zero-mean bootstrap residuals (no drift leak from the context trend)
             M.DEMEAN_RESID = {**M.DEMEAN_RESID, tl_: bool(v)}
+        elif k == "cond":                   # per-condition width multipliers from synth/COND_SCALE_v<v>.json
+            M.COND_SCALE = json.load(open(os.path.join(a.model_dir, f"COND_SCALE_v{int(v)}.json")))
         elif k in ("cs", "cu", "ch"):       # closed-market variance factor: Saturday / Sunday / holiday (equity-type 24h)
             M.CLOSED_VAR_K = {**M.CLOSED_VAR_K, {"cs": "sat", "cu": "sun", "ch": "hol"}[k]: v}
     if (getattr(M, "IV_ADJ_24H", None) or getattr(M, "IV_ADJ_1H", None)) and getattr(M, "IV_GAP", None) is None:

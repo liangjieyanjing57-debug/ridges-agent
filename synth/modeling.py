@@ -203,6 +203,40 @@ def _closed_var(fut, asset):
     return f
 
 
+# Per-condition width multipliers (research; off when empty). {pot: [{"cond": str, "h": minutes, "s": multiplier}]}
+# fixed from calibration rows of 2026-12-01..12-14 (synth/calib.py, synth/COND_SCALE_v*.json). The condition is decided
+# by the forecast's start time and asset only (known when forecasting), exactly as in the selection script.
+COND_SCALE = {}
+_COND_STOCK = {"NVDAX", "GOOGLX", "TSLAX", "AAPLX", "SPCX"}
+
+
+def _cond_key(pot, asset, start):
+    t = pd.Timestamp(start)
+    t = t.tz_convert("UTC") if t.tzinfo else t.tz_localize("UTC")
+    dow, hr = t.dayofweek, t.hour
+    if pot == "24h_eq":
+        grp = "stock" if asset in _COND_STOCK else ("index" if asset == "SP500" else "commod")
+        day = {0: "mon", 1: "tue-thu", 2: "tue-thu", 3: "tue-thu", 4: "fri", 5: "sat", 6: "sun"}[dow]
+        return f"{grp}|{day}"
+    we = "weekend" if dow >= 5 else "weekday"
+    if pot == "24h_crypto":
+        hb = "00-07" if hr < 8 else ("08-13" if hr < 14 else ("14-20" if hr < 21 else "21-23"))
+        return f"{we}|{hb}"
+    hb = "00-06" if hr < 7 else ("07-12" if hr < 13 else ("13-15" if hr < 16 else ("16-20" if hr < 21 else "21-23")))
+    return f"{we}|{hb}"
+
+
+def _cond_curve(time_length, asset, start, mm):
+    pot = "1h" if time_length == 3600 else ("24h_eq" if asset in EQ_24H else "24h_crypto")
+    rules = COND_SCALE.get(pot) or []
+    ck = _cond_key(pot, asset, start)
+    hs = [5, 15, 30, 60] if time_length == 3600 else [5, 30, 180, 1440]
+    sv = [next((float(r["s"]) for r in rules if r["cond"] == ck and int(r["h"]) == h), 1.0) for h in hs]
+    if all(v == 1.0 for v in sv):
+        return None
+    return np.interp(mm, [0] + hs, [sv[0]] + sv)
+
+
 def _feature_short(ctx, idx, z, var_scale, hours, w=15):
     """Predicted mean of de-seasonalised squared 1-minute returns over the next w minutes."""
     try:
@@ -355,6 +389,10 @@ def _simulate(asset, start_time, time_increment=300, time_length=86_400, num_sim
     elif HSCALE.get(time_length) and not c24:
         m, sc = zip(*HSCALE[time_length])
         cum = cum * np.interp(mm, m, sc)[None, :]
+    if COND_SCALE:
+        cc = _cond_curve(time_length, asset, start, mm)
+        if cc is not None:
+            cum = cum * cc[None, :]
     ivcfg = IV_ADJ_24H if time_length == 86400 else (IV_ADJ_1H if time_length == 3600 else None)
     if asset not in EQ_24H and ivcfg and IV_GAP is not None:
         try:
