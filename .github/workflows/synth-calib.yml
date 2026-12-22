@@ -1,0 +1,50 @@
+# Research: where are the field and our deployed model miscalibrated (synth/calib.py). Rows go to a run artifact.
+# Triggered by editing synth/CALIB. The scoring code is decrypted only inside the runner (as in synth-replay).
+name: synth-calib
+on:
+  push:
+    branches: [main]
+    paths: [synth/CALIB]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  calib:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        pot: [1h, 24h_crypto, 24h_eq]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q numpy pandas pyarrow scipy
+      - name: decrypt scoring code
+        env:
+          KEY: ${{ secrets.SN50_VENDOR_KEY }}
+        run: |
+          [ -n "$KEY" ] || { echo "secret SN50_VENDOR_KEY is not set"; exit 1; }
+          mkdir -p "$RUNNER_TEMP/vendor"
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in synth/vendor.enc -pass env:KEY | tar xz -C "$RUNNER_TEMP/vendor"
+      - name: public data
+        env:
+          POT: ${{ matrix.pot }}
+          BLOCKS: "2026-12-01T00:00:00Z,2026-12-21T12:00:00Z"
+          LOOKBACK: "1"
+          BINANCE_API_HOST: https://data-api.binance.vision
+        run: python synth/replay_data.py
+      - name: calibration rows
+        env:
+          POT: ${{ matrix.pot }}
+          STEP: ${{ matrix.pot == '1h' && '4' || '2' }}
+        run: python -I synth/calib.py "$RUNNER_TEMP/vendor" "$PWD/replay_data" "$PWD/synth"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: calib-${{ matrix.pot }}
+          path: calib_*.parquet
+          retention-days: 30
