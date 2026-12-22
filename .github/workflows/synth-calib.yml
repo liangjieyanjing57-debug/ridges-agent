@@ -7,7 +7,7 @@ on:
     paths: [synth/CALIB]
   workflow_dispatch:
 permissions:
-  contents: write
+  contents: read
 jobs:
   calib:
     runs-on: ubuntu-latest
@@ -41,14 +41,5 @@ jobs:
       - name: calibration rows
         env:
           POT: ${{ matrix.pot }}
-          STEP: ${{ matrix.pot == '1h' && '4' || '2' }}
-        run: python -I synth/calib.py "$RUNNER_TEMP/vendor" "$PWD/replay_data" "$PWD/synth"
-      - name: publish to branch calib-<pot>
-        env:
-          TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          mkdir out && mv calib_*.parquet out/ && cd out
-          git init -q -b "calib-${{ matrix.pot }}"
-          git config user.email "actions@github.com"; git config user.name "calib"
-          git add -A && git commit -qm "calibration rows ${{ matrix.pot }} $(date -u +%FT%TZ)"
-          git push -qf "https://x-access-token:${TOKEN}@github.com/${{ github.repository }}" "calib-${{ matrix.pot }}"
+          STEP: ${{ matrix.pot == '1h' && '5' || '3' }}
+        run: python -I "synth/$(cat synth/CALIB_SCRIPT)" "$RUNNER_TEMP/vendor" "$PWD/replay_data" "$PWD/synth"
