@@ -148,6 +148,15 @@ def activity(a, T, x, last):
 ACT = {}
 
 
+def market(X, step):
+    """the same recent measures averaged over the other assets of the pot at the same moment (stocks: over the other stocks too)"""
+    C = ["dev5", "dev15", "dev60", "dev240", "dev1440", "dev7200", "aret60"] if EQ else ["rv5", "rv15", "rv60", "rv240", "rv2880", "rv10080", "jmp60", "aret60"]; i = X["_i"].to_numpy(); o = np.array([off(a) for a in ASSETS])[i]; n = (X["_T"].to_numpy() - o) // step; n = n - n.min(); A = len(ASSETS); co = np.array([cls(a) for a in ASSETS])
+    for c in C:
+        M = np.full((n.max() + 1, A), np.nan, "float32"); M[n, i] = X[c].to_numpy("float32"); f = np.isfinite(M); S, K = np.where(f, M, 0).sum(1), f.sum(1); own = np.where(np.isfinite(X[c]), X[c], 0); k = np.isfinite(X[c]).to_numpy() * 1; X[f"mx_{c}"] = ((S[n] - own) / np.maximum(K[n] - k, 1)).astype("float32")
+        if EQ:
+            for g_ in np.unique(co): q = co == g_; Sg, Kg = np.where(f[:, q], M[:, q], 0).sum(1), f[:, q].sum(1); j = co[i] == g_; X.loc[j, f"mg_{c}"] = ((Sg[n[j]] - own[j]) / np.maximum(Kg[n[j]] - k[j], 1)).astype("float32")
+
+
 def seasonal(X, y, h, step, lag=1):
     """how large is this window usually against the day before, at this minute of the week (26 weeks, 8 weeks, all coins together)
     and at this time of day (last 20 days of the same type)? New York clock and UTC clock. Uses only windows that are over."""
@@ -192,9 +201,10 @@ for h in HS:
                 if a in MIC and a != "HYPE": q = MIC[a]; j = np.flatnonzero(X["_i"].to_numpy() == i); e = (t[j] + 60 + 60 * h - q.t0) // 15; y2[j] = L.lg(4 * q.win("r5" if v["tgt"] != "p5" else "p5", e, 4 * h)) - base[j]; ok_ = np.isfinite(y2[j]) & np.isfinite(y[j]) & (np.abs(y[j]) < 8); y2[j] += np.median(y[j][ok_] - y2[j][ok_])
             y = np.where(np.isfinite(y2) & np.isfinite(y), v.get("mix", 1.) * y2 + (1 - v.get("mix", 1.)) * y, y)
         g = np.isfinite(y) & np.isfinite(r) & np.isfinite(X["dev2880" if EQ else "rv40320"].to_numpy()); emb = 60 * h + (7200 if EQ else 86400)
+        if v.get("mkt"): market(X, 600 if EQ and h <= 30 else step)
         if v.get("seas"): seasonal(X, np.where(g, y, np.nan), h, 600 if EQ and h <= 30 else step, int(v.get("slag", 1)))
         if "g0" not in res: res["g0"] = pd.DataFrame({"i": X["_i"], "t": t, "sref": np.exp(.5 * base) * np.sqrt(h)}); G0 = g.copy(); G0S = res["g0"]["sref"].to_numpy()
-        fe = fe0 + [c for c in X.columns if c.startswith(("m_", "mk_", "se_", "ac_")) and not any(c.startswith(q) for q in v.get("drop", "").split(",") if q)]
+        fe = fe0 + [c for c in X.columns if c.startswith(("m_", "mk_", "se_", "ac_", "mx_", "mg_")) and not any(c.startswith(q) for q in v.get("drop", "").split(",") if q)]
         for f0, f1 in FOLDS:
             AL = G0 & g & (t < ts(f0) - emb) & (t >= ts(v.get("tmin", "2015-01-01"))) & (X["_i"].to_numpy() < int(v.get("assets", 999))); w0 = np.where(mn, 1., np.where(X["_i"].to_numpy() < 18, .5, v.get("wmore", .5))); TE = G0 & mn & (t >= ts(f0)) & (t < ts(f1) - 60 * h); p = 0
             for sd_ in range(int(v.get("seeds", 1))):
