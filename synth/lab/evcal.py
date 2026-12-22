@@ -12,9 +12,9 @@ PCE = """2026-02-20 2026-03-13 2026-04-09 2026-04-30 2026-05-28 2026-06-25 2026-
 rows = []
 for i, a in enumerate(CR if not EQ else list(MAIN)):
     b_ = BARS[a]
-    for ev, E in EVS.items():
+    for ev, EE in EVS.items():
         for k in ((-30, -15, 0, 15, 30, 45) if POT == "1h" else tuple(range(-60, 1441, 60))):
-            T = E - 60 * k + (off(a) if POT != "1h" else 0); T = np.sort(T[(T > b_.t0 + warm + 86400) & (T < b_.t0 + 60 * (b_.n - 1500))])
+            T = EE - 60 * k + (off(a) if POT != "1h" else 0); T = np.sort(T[(T > b_.t0 + warm + 86400) & (T < b_.t0 + 60 * (b_.n - 1500))])
             if len(T) < 3: continue
             for h in HS:
                 x = build(a, b_, PROF.get(a), T, h, cls(a), i); r = x["_ret"].to_numpy() / np.exp(predict(x, h)); rows += [(ev, k, h, a, int(t), float(v)) for t, v in zip(T, r)]
