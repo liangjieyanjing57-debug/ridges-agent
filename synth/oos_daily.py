@@ -26,12 +26,16 @@ def gh(path, q=None):
 
 
 def push(msg, files):
-    sh("git pull -q --rebase origin main")
+    """Commit `files` (written just before), rebase onto origin, push. Returns the sha of the newest commit that
+    touched `files`: the commit that triggered the workflow watching them, also when nothing changed (a rerun after
+    the process died) and other commits (the monitor's stats refresh) landed on top since."""
     sh("git add " + " ".join(files))
     if sh("git diff --cached --name-only"):
         sh(f"git -c user.name=Claude -c user.email=noreply@anthropic.com commit -qm '{msg}'")
+    sh("git -c rebase.autoStash=true pull -q --rebase origin main")
+    if sh("git rev-list --count origin/main..HEAD") != "0":
         sh("git push -q origin main")
-    return sh("git rev-parse HEAD")
+    return sh("git log -1 --format=%H -- " + " ".join(files))
 
 
 def wait_run(workflow, sha, timeout_s):
@@ -137,7 +141,11 @@ def summary():
         champ = {r["block"]: float(r["credit"]) for r in pr if r["variant"] == "dep"}
         print(f"\n[{pot}] champion dep: blocks {len(champ)} total {sum(champ.values()):+.3f}"
               + (f" | last block {max(champ)} {champ[max(champ)]:+.3f}" if champ else ""))
-        for v in sorted({r["variant"] for r in pr} - {"dep"}):
+        planned = set(plan["pots"][pot].split()) - {"dep"}
+        others = sorted({r["variant"] for r in pr} - planned - {"dep"})
+        if others:
+            print(f"  (not in the current plan, not shown: {', '.join(others)})")
+        for v in sorted(planned):
             d = {r["block"]: float(r["credit"]) for r in pr if r["variant"] == v}
             both = sorted(set(d) & set(champ))
             if not both:
