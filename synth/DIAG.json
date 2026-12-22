@@ -1,20 +1,20 @@
 [
  {
-  "pot": "24h_eq",
-  "block": "2026-12-20T00:00:00Z",
-  "variant": "fc-g8",
-  "workers": "1",
-  "keep": "[]",
-  "max": "1",
-  "tag": "a1"
- },
- {
-  "pot": "24h_eq",
-  "block": "2026-12-19T12:00:00Z",
+  "pot": "24h_crypto",
+  "block": "2026-12-17T12:00:00Z",
   "variant": "fc-g8",
   "workers": "4",
   "keep": "[]",
   "max": "1",
-  "tag": "a4"
+  "tag": "c1"
+ },
+ {
+  "pot": "1h",
+  "block": "2026-12-17T12:00:00Z",
+  "variant": "fc-g8",
+  "workers": "4",
+  "keep": "[]",
+  "max": "1",
+  "tag": "h1"
  }
 ]
