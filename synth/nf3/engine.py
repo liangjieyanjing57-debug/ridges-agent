@@ -28,9 +28,9 @@ off = lambda pot, a: 0 if pot == "1h" else 60 * (A24.index(a) % 5)
 # (width, degrees of freedom) by position of the window: "in" = all of it inside a closure of the US markets, "out" = it starts
 # inside and contains the reopening; everything else gets the usual width. Learned on out-of-fold errors before December 2026
 # (49 weeks for the equity-type markets, 198 weeks for the coins); December was only used to choose between equally good values.
-SHAPE = {"24h_eq": {"in": {5: (.9, 3), 30: (1., 3), 180: (.8, 3), 1440: (.8, 3)}, "out": {30: (1.1, 30), 180: (1.1, 30)}},
-         "24h_crypto": {"in": {1440: (.8, 3)}, "out": {30: (1.1, 30), 180: (1.1, 30)}},
-         "1h": {"out": {15: (1.1, 30), 30: (1.1, 30), 60: (1.1, 30)}}}
+SHAPE = {"24h_eq": {"in": {5: (.9, 3), 30: (1., 3), 180: (.8, 3), 1440: (.8, 3)}, "out": {30: (1., 30), 180: (1., 30)}},
+         "24h_crypto": {"in": {1440: (.8, 3)}, "out": {30: (1., 30), 180: (1., 30)}},
+         "1h": {"out": {15: (1., 30), 30: (1., 30), 60: (1., 30)}}}
 # Windows that contain a scheduled US release: 0.9 of the size seen at past releases (before December 2026) instead of the usual
 # width. minutes from T to the release (rounded to 15) -> {horizon: multiple of the expected size}
 RELEASE = {
