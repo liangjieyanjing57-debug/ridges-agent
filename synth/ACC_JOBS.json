@@ -1,92 +1,91 @@
 [
  {
-  "name": "seas2 1h h5",
+  "name": "final3 1h h5",
   "micro": "1",
-  "torch": "0",
+  "torch": "1",
   "env": {
    "POT": "1h",
    "ACC_H": "5",
-   "ACC_VARIANTS": "{\"full\": {\"last\": 2, \"cut\": 45, \"seas\": 1}, \"seasonal without 8 weeks / 28 days\": {\"last\": 2, \"cut\": 45, \"seas\": 1, \"drop\": \"se_w8,se_d28\"}, \"seasonal as of three weeks ago\": {\"last\": 2, \"cut\": 45, \"seas\": 1, \"slag\": 3, \"drop\": \"se_w8,se_d28\"}, \"+ second bars of HYPE\": {\"last\": 2, \"cut\": 45, \"seas\": 1, \"hype\": 1}, \"no seasonal\": {\"last\": 2, \"cut\": 45}}"
+   "SCRIPT": "final3.py",
+   "NET": "{\"width\": [384, 192, 96], \"epochs\": 16, \"drop\": 0.2}"
   }
  },
  {
-  "name": "seas2 1h h15",
+  "name": "final3 1h h15",
   "micro": "1",
-  "torch": "0",
+  "torch": "1",
   "env": {
    "POT": "1h",
    "ACC_H": "15",
-   "ACC_VARIANTS": "{\"full\": {\"last\": 2, \"cut\": 45, \"seas\": 1}, \"seasonal without 8 weeks / 28 days\": {\"last\": 2, \"cut\": 45, \"seas\": 1, \"drop\": \"se_w8,se_d28\"}, \"seasonal as of three weeks ago\": {\"last\": 2, \"cut\": 45, \"seas\": 1, \"slag\": 3, \"drop\": \"se_w8,se_d28\"}, \"+ second bars of HYPE\": {\"last\": 2, \"cut\": 45, \"seas\": 1, \"hype\": 1}, \"no seasonal\": {\"last\": 2, \"cut\": 45}}"
+   "SCRIPT": "final3.py",
+   "NET": "{\"width\": [384, 192, 96], \"epochs\": 16, \"drop\": 0.2}"
   }
  },
  {
-  "name": "seas2 1h h30",
+  "name": "final3 1h h30",
   "micro": "1",
-  "torch": "0",
+  "torch": "1",
   "env": {
    "POT": "1h",
    "ACC_H": "30",
-   "ACC_VARIANTS": "{\"full\": {\"last\": 2, \"cut\": 45, \"seas\": 1}, \"seasonal without 8 weeks / 28 days\": {\"last\": 2, \"cut\": 45, \"seas\": 1, \"drop\": \"se_w8,se_d28\"}, \"seasonal as of three weeks ago\": {\"last\": 2, \"cut\": 45, \"seas\": 1, \"slag\": 3, \"drop\": \"se_w8,se_d28\"}, \"+ second bars of HYPE\": {\"last\": 2, \"cut\": 45, \"seas\": 1, \"hype\": 1}, \"no seasonal\": {\"last\": 2, \"cut\": 45}}"
+   "SCRIPT": "final3.py",
+   "NET": "{\"width\": [384, 192, 96], \"epochs\": 16, \"drop\": 0.2}"
   }
  },
  {
-  "name": "seas2 1h h60",
+  "name": "final3 1h h60",
   "micro": "1",
-  "torch": "0",
+  "torch": "1",
   "env": {
    "POT": "1h",
    "ACC_H": "60",
-   "ACC_VARIANTS": "{\"full\": {\"last\": 2, \"cut\": 45, \"seas\": 1}, \"seasonal without 8 weeks / 28 days\": {\"last\": 2, \"cut\": 45, \"seas\": 1, \"drop\": \"se_w8,se_d28\"}, \"seasonal as of three weeks ago\": {\"last\": 2, \"cut\": 45, \"seas\": 1, \"slag\": 3, \"drop\": \"se_w8,se_d28\"}, \"+ second bars of HYPE\": {\"last\": 2, \"cut\": 45, \"seas\": 1, \"hype\": 1}, \"no seasonal\": {\"last\": 2, \"cut\": 45}}"
+   "SCRIPT": "final3.py",
+   "NET": "{\"width\": [384, 192, 96], \"epochs\": 16, \"drop\": 0.2}"
   }
  },
  {
-  "name": "seas2 24h_crypto h5",
+  "name": "final3 24h_crypto h5",
   "micro": "1",
-  "torch": "0",
+  "torch": "1",
   "env": {
    "POT": "24h_crypto",
    "ACC_H": "5",
-   "ACC_VARIANTS": "{\"full\": {\"last\": 2, \"cut\": 45, \"seas\": 1}, \"seasonal without 8 weeks / 28 days\": {\"last\": 2, \"cut\": 45, \"seas\": 1, \"drop\": \"se_w8,se_d28\"}, \"seasonal as of three weeks ago\": {\"last\": 2, \"cut\": 45, \"seas\": 1, \"slag\": 3, \"drop\": \"se_w8,se_d28\"}, \"+ second bars of HYPE\": {\"last\": 2, \"cut\": 45, \"seas\": 1, \"hype\": 1}, \"no seasonal\": {\"last\": 2, \"cut\": 45}}"
+   "SCRIPT": "final3.py",
+   "NET": "{\"width\": [384, 192, 96], \"epochs\": 16, \"drop\": 0.2}"
   }
  },
  {
-  "name": "seas2 24h_crypto h30",
+  "name": "final3 24h_crypto h30",
   "micro": "1",
-  "torch": "0",
+  "torch": "1",
   "env": {
    "POT": "24h_crypto",
    "ACC_H": "30",
-   "ACC_VARIANTS": "{\"full\": {\"last\": 2, \"cut\": 45, \"seas\": 1}, \"seasonal without 8 weeks / 28 days\": {\"last\": 2, \"cut\": 45, \"seas\": 1, \"drop\": \"se_w8,se_d28\"}, \"seasonal as of three weeks ago\": {\"last\": 2, \"cut\": 45, \"seas\": 1, \"slag\": 3, \"drop\": \"se_w8,se_d28\"}, \"+ second bars of HYPE\": {\"last\": 2, \"cut\": 45, \"seas\": 1, \"hype\": 1}, \"no seasonal\": {\"last\": 2, \"cut\": 45}}"
+   "SCRIPT": "final3.py",
+   "NET": "{\"width\": [384, 192, 96], \"epochs\": 16, \"drop\": 0.2}"
   }
  },
  {
-  "name": "seas2 24h_crypto h180",
+  "name": "final3 24h_crypto h180",
   "micro": "1",
-  "torch": "0",
+  "torch": "1",
   "env": {
    "POT": "24h_crypto",
    "ACC_H": "180",
-   "ACC_VARIANTS": "{\"full\": {\"last\": 2, \"cut\": 45, \"seas\": 1}, \"seasonal without 8 weeks / 28 days\": {\"last\": 2, \"cut\": 45, \"seas\": 1, \"drop\": \"se_w8,se_d28\"}, \"seasonal as of three weeks ago\": {\"last\": 2, \"cut\": 45, \"seas\": 1, \"slag\": 3, \"drop\": \"se_w8,se_d28\"}, \"+ second bars of HYPE\": {\"last\": 2, \"cut\": 45, \"seas\": 1, \"hype\": 1}, \"no seasonal\": {\"last\": 2, \"cut\": 45}}"
+   "SCRIPT": "final3.py",
+   "NET": "{\"width\": [384, 192, 96], \"epochs\": 16, \"drop\": 0.2}"
   }
  },
  {
-  "name": "seas2 24h_eq h5",
+  "name": "final3 24h_crypto h1440",
   "micro": "0",
-  "torch": "0",
+  "torch": "1",
   "env": {
-   "POT": "24h_eq",
-   "ACC_H": "5",
-   "ACC_VARIANTS": "{\"full\": {\"last\": 2, \"seas\": 1}, \"seasonal without 8 weeks / 28 days\": {\"last\": 2, \"seas\": 1, \"drop\": \"se_w8,se_d28\"}, \"seasonal as of three weeks ago\": {\"last\": 2, \"seas\": 1, \"slag\": 3, \"drop\": \"se_w8,se_d28\"}, \"no seasonal\": {\"last\": 2}}"
-  }
- },
- {
-  "name": "seas2 24h_eq h30",
-  "micro": "0",
-  "torch": "0",
-  "env": {
-   "POT": "24h_eq",
-   "ACC_H": "30",
-   "ACC_VARIANTS": "{\"full\": {\"last\": 2, \"seas\": 1}, \"seasonal without 8 weeks / 28 days\": {\"last\": 2, \"seas\": 1, \"drop\": \"se_w8,se_d28\"}, \"seasonal as of three weeks ago\": {\"last\": 2, \"seas\": 1, \"slag\": 3, \"drop\": \"se_w8,se_d28\"}, \"no seasonal\": {\"last\": 2}}"
+   "POT": "24h_crypto",
+   "ACC_H": "1440",
+   "SCRIPT": "final3.py",
+   "NET": "{\"width\": [192, 96], \"epochs\": 12, \"drop\": 0.1}",
+   "M0": "2019-11"
   }
  }
 ]
