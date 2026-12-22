@@ -1,0 +1,32 @@
+# Research on public price data only (no scoring code, no secrets). Triggered by editing synth/LAB.
+# Runs synth/lab/<LAB_SCRIPT> with a dataset directory cached between runs.
+name: synth-lab
+on:
+  push:
+    branches: [main]
+    paths: [synth/LAB]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  lab:
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q numpy pandas pyarrow scipy scikit-learn lightgbm requests
+      - uses: actions/cache@v4
+        with:
+          path: labdata
+          key: labdata-${{ github.run_id }}
+          restore-keys: labdata-
+      - name: run
+        run: |
+          set -a; [ -f synth/LAB_ENV ] && . synth/LAB_ENV; set +a
+          mkdir -p labdata
+          python -u "synth/lab/$(cat synth/LAB_SCRIPT)"
