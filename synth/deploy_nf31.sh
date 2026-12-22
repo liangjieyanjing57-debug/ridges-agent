@@ -5,9 +5,9 @@
 # forecasts with the updated code, measures the busiest minute of the hour, sends one real test round, restarts synth-push. If any
 # check fails, the previous files are put back and the service is not restarted. SN11 is not touched.
 set -euo pipefail
-REL="https://raw.githubusercontent.com/liangjieyanjing57-debug/ridges-agent/2be48bc4f7a5aa98ec1e0e44cc4fe06594c35877/nf31.enc"
-SHA="e14007a43393390462cc319c2fa0b163caf45ac02f6c26123032c5c44e51e126"
-TAR="ae07fb512e4a4ddc08a52769fc5ec6c822e48fe0f17765b5e760f0907e2e865c"
+REL="https://raw.githubusercontent.com/liangjieyanjing57-debug/ridges-agent/8207f34618d1bac93a385ecaea38b1dceaef4490/nf31.enc"
+SHA="d261cb65f64ead89b000a7cde61fd667d99bc777e35c711c0b30cf8bb2796fc6"
+TAR="11b63a55ecf9e4e228b2d973c1d422bee9844faa49c618ea8810e62e1c057e37"
 [ -n "${NFKEY:-}" ] || { echo "NFKEY is missing - please copy the WHOLE command from the chat. Nothing changed."; exit 1; }
 export PATH="$HOME/.local/bin:$PATH"
 cd "$HOME/synth-subnet"
@@ -62,7 +62,7 @@ for comp, assets in (("1h", P.A1H), ("24h", P.A24)):
         except Exception as e:
             print(f"BAD {comp} {a}: {e!r}"[:300], flush=True); bad += 1
 m = N._mic.get("m") or {}; print("coins with second bars:", sorted(m)); bad += len(m) < 4
-k = int(__import__("datetime").datetime(2026, 12, 25, 13, 45, tzinfo=__import__("datetime").timezone.utc).timestamp()); q = N.G.ADAPT; print("update loaded:", q is not None, "| state of day", q and q.day, "| calendar", [round(N.G.holiday(k, h), 2) for h in (60, 180, 1440)]); bad += q is None or N.G.holiday(k, 180) > -.3
+k = int(__import__("datetime").datetime(2026, 12, 25, 13, 45, tzinfo=__import__("datetime").timezone.utc).timestamp()); q = N.G.ADAPT; print("update loaded:", q is not None, "| state of day", q and q.day, "| calendar", N.G.holiday(k, 180) < -.3); bad += q is None or N.G.holiday(k, 180) > -.3
 if not bad:
     T = int(time.time() // 60 * 60); t = time.time(); N._mic.clear()
     for comp, a in [("24h", "XAU"), ("24h", "AAPLX")] + [("1h", a) for a in P.A1H] + [("24h", "BTC")]: P.build(comp, a, T)
