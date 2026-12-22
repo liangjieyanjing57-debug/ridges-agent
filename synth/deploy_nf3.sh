@@ -1,19 +1,23 @@
 #!/usr/bin/env bash
 # SN50 miner: forecaster version 3 (2026-12-23) for all three pots. Run as ubuntu on the server that runs synth-push:
-#   bash deploy_nf3.sh
-# Downloads the package, checks its sha256, keeps a backup, installs next to version 2 (which stays as the fallback), builds all 18
+#   NFKEY=<key from the chat> bash deploy_nf3.sh
+# Downloads the encrypted package, checks its sha256, unpacks it, keeps a backup, installs next to version 2 (which stays as the fallback), builds all 18
 # forecasts with the NEW model, measures the busiest minute of the hour, sends one real test round, restarts synth-push. If any
 # check fails, the previous files are put back and the service is not restarted. SN11 is not touched.
 set -euo pipefail
-REL="https://raw.githubusercontent.com/liangjieyanjing57-debug/ridges-agent/f97f2a454e5274e83abf1ca58706cfcad246f927/nf3.tar.gz"
-SHA="bd1544767521ae56c057007b8c35f5436040379abb575209f9e49e606698a3c0"
+REL="https://raw.githubusercontent.com/liangjieyanjing57-debug/ridges-agent/dfe5d63dd0d12df114e655026250a37f754ceb20/nf.enc"
+SHA="0faf70f5241bfb3e58689314b0288fc6661896aa0b14583742a46a4cf665f208"
+TAR="dca01b1a2374f0240b5012a0e5e93448300cb7c5d1084964d0b712ac777875fa"
+[ -n "${NFKEY:-}" ] || { echo "NFKEY is missing - please copy the WHOLE command from the chat. Nothing changed."; exit 1; }
 export PATH="$HOME/.local/bin:$PATH"
 cd "$HOME/synth-subnet"
 D=synth/miner; PY=.venv/bin/python; BK=$D/backup_before_nf3; TMP="$(mktemp -d)"
 
 echo "== 1/6 download + sha256 check"
-curl -fsSL "$REL" -o "$TMP/nf3.tar.gz"
-echo "$SHA  $TMP/nf3.tar.gz" | sha256sum -c - || { echo "SHA MISMATCH - nothing changed"; exit 1; }
+curl -fsSL "$REL" -o "$TMP/nf.enc"
+echo "$SHA  $TMP/nf.enc" | sha256sum -c - || { echo "SHA MISMATCH - nothing changed"; exit 1; }
+export NFKEY; openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in "$TMP/nf.enc" -out "$TMP/nf3.tar.gz" -pass env:NFKEY 2>/dev/null || { echo "WRONG KEY - please copy the whole command again. Nothing changed."; exit 1; }
+echo "$TAR  $TMP/nf3.tar.gz" | sha256sum -c - || { echo "WRONG KEY OR FILE - nothing changed"; exit 1; }
 tar xzf "$TMP/nf3.tar.gz" -C "$TMP"
 
 echo "== 2/6 libraries"

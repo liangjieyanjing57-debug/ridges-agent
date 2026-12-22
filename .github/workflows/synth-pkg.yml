@@ -1,0 +1,36 @@
+# Tests of the server package (release file is encrypted): live code against the study, and a rehearsal of the install script in a copy
+# of the server. Triggered by editing synth/PKG.
+name: synth-pkg
+on:
+  push:
+    branches: [main]
+    paths: [synth/PKG]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        what: [1h, 24h_crypto, 24h_eq, rehearsal]
+    name: pkg (${{ matrix.what }})
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q numpy pandas pyarrow scipy requests
+      - name: run
+        env:
+          KEY: ${{ secrets.SN50_VENDOR_KEY }}
+          W: ${{ matrix.what }}
+        run: |
+          NFKEY=$(printf '%s|nf4' "$KEY" | sha256sum | cut -c1-20); echo "::add-mask::$NFKEY"; export NFKEY; unset KEY
+          if [ "$W" = rehearsal ]; then python -u synth/lab/e2e4.py; exit $?; fi
+          curl -fsSL "$(grep -m1 '^REL=' synth/deploy_nf3.sh | cut -d'"' -f2)" -o nf.enc
+          POT=$W python -u synth/lab/parity4.py
