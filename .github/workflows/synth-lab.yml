@@ -7,11 +7,15 @@ on:
     paths: [synth/LAB]
   workflow_dispatch:
 permissions:
-  contents: read
+  contents: write
 jobs:
   lab:
     runs-on: ubuntu-latest
     timeout-minutes: 330
+    strategy:
+      fail-fast: false
+      matrix:
+        pot: [1h, 24h_crypto, 24h_eq]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -23,10 +27,23 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: labdata
-          key: labdata-${{ github.run_id }}
-          restore-keys: labdata-
+          key: labdata-${{ matrix.pot }}-${{ github.run_id }}
+          restore-keys: |
+            labdata-${{ matrix.pot }}-
+            labdata-
       - name: run
         run: |
-          set -a; [ -f synth/LAB_ENV ] && . synth/LAB_ENV; set +a
+          set -a; [ -f synth/LAB_ENV ] && . synth/LAB_ENV; POT=${{ matrix.pot }}; set +a
+          rm -rf "labdata/m_$POT"
           mkdir -p labdata
           python -u "synth/lab/$(cat synth/LAB_SCRIPT)"
+      - name: publish models and December forecasts to branch lab-<pot>
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          [ -d "labdata/m_${{ matrix.pot }}" ] || exit 0
+          cp -r "labdata/m_${{ matrix.pot }}" out && cd out
+          git init -q -b "lab-${{ matrix.pot }}"
+          git config user.email "actions@github.com"; git config user.name "lab"
+          git add -A && git commit -qm "models and December forecasts ${{ matrix.pot }}"
+          git push -qf "https://x-access-token:${TOKEN}@github.com/${{ github.repository }}" "lab-${{ matrix.pot }}"
