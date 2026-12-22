@@ -1,35 +1,102 @@
 [
  {
-  "name": "parity3 1h",
-  "micro": "0",
-  "torch": "0",
+  "name": "grid 1h h5 coarse",
+  "micro": "1",
+  "torch": "1",
   "env": {
    "POT": "1h",
-   "ACC_H": "0",
-   "SCRIPT": "parity3.py",
-   "REL": "b8edddaba749223d4020597ceb0ecb1506c032e8"
+   "ACC_H": "5",
+   "SCRIPT": "ens2.py",
+   "ABS": "1",
+   "NET_VARIANTS": "{\"bignet\": {\"width\": [384, 192, 96], \"epochs\": 16, \"drop\": 0.2}}"
   }
  },
  {
-  "name": "parity3 24h_crypto",
-  "micro": "0",
-  "torch": "0",
+  "name": "grid 1h h5 fine",
+  "micro": "1",
+  "torch": "1",
+  "env": {
+   "POT": "1h",
+   "ACC_H": "5",
+   "SCRIPT": "ens2.py",
+   "ABS": "1",
+   "GRID": "300",
+   "NET_VARIANTS": "{\"bignet\": {\"width\": [384, 192, 96], \"epochs\": 8, \"drop\": 0.2}}"
+  }
+ },
+ {
+  "name": "grid 1h h15 coarse",
+  "micro": "1",
+  "torch": "1",
+  "env": {
+   "POT": "1h",
+   "ACC_H": "15",
+   "SCRIPT": "ens2.py",
+   "ABS": "1",
+   "NET_VARIANTS": "{\"bignet\": {\"width\": [384, 192, 96], \"epochs\": 16, \"drop\": 0.2}}"
+  }
+ },
+ {
+  "name": "grid 1h h15 fine",
+  "micro": "1",
+  "torch": "1",
+  "env": {
+   "POT": "1h",
+   "ACC_H": "15",
+   "SCRIPT": "ens2.py",
+   "ABS": "1",
+   "GRID": "300",
+   "NET_VARIANTS": "{\"bignet\": {\"width\": [384, 192, 96], \"epochs\": 8, \"drop\": 0.2}}"
+  }
+ },
+ {
+  "name": "grid 1h h60 coarse",
+  "micro": "1",
+  "torch": "1",
+  "env": {
+   "POT": "1h",
+   "ACC_H": "60",
+   "SCRIPT": "ens2.py",
+   "ABS": "1",
+   "NET_VARIANTS": "{\"bignet\": {\"width\": [384, 192, 96], \"epochs\": 16, \"drop\": 0.2}}"
+  }
+ },
+ {
+  "name": "grid 1h h60 fine",
+  "micro": "1",
+  "torch": "1",
+  "env": {
+   "POT": "1h",
+   "ACC_H": "60",
+   "SCRIPT": "ens2.py",
+   "ABS": "1",
+   "GRID": "300",
+   "NET_VARIANTS": "{\"bignet\": {\"width\": [384, 192, 96], \"epochs\": 8, \"drop\": 0.2}}"
+  }
+ },
+ {
+  "name": "grid 24h_crypto h5 coarse",
+  "micro": "1",
+  "torch": "1",
   "env": {
    "POT": "24h_crypto",
-   "ACC_H": "0",
-   "SCRIPT": "parity3.py",
-   "REL": "b8edddaba749223d4020597ceb0ecb1506c032e8"
+   "ACC_H": "5",
+   "SCRIPT": "ens2.py",
+   "ABS": "1",
+   "NET_VARIANTS": "{\"bignet\": {\"width\": [384, 192, 96], \"epochs\": 16, \"drop\": 0.2}}"
   }
  },
  {
-  "name": "parity3 24h_eq",
-  "micro": "0",
-  "torch": "0",
+  "name": "grid 24h_crypto h5 fine",
+  "micro": "1",
+  "torch": "1",
   "env": {
-   "POT": "24h_eq",
-   "ACC_H": "0",
-   "SCRIPT": "parity3.py",
-   "REL": "b8edddaba749223d4020597ceb0ecb1506c032e8"
+   "POT": "24h_crypto",
+   "ACC_H": "5",
+   "SCRIPT": "ens2.py",
+   "ABS": "1",
+   "GRID": "300",
+   "NET_VARIANTS": "{\"bignet\": {\"width\": [384, 192, 96], \"epochs\": 8, \"drop\": 0.2}}"
   }
  }
 ]
