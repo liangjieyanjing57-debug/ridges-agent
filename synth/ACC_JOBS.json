@@ -78,45 +78,5 @@
    "ACC_H": "1440",
    "SCRIPT": "export_x.py"
   }
- },
- {
-  "name": "x 24h_eq h5",
-  "micro": "0",
-  "torch": "0",
-  "env": {
-   "POT": "24h_eq",
-   "ACC_H": "5",
-   "SCRIPT": "export_x.py"
-  }
- },
- {
-  "name": "x 24h_eq h30",
-  "micro": "0",
-  "torch": "0",
-  "env": {
-   "POT": "24h_eq",
-   "ACC_H": "30",
-   "SCRIPT": "export_x.py"
-  }
- },
- {
-  "name": "x 24h_eq h180",
-  "micro": "0",
-  "torch": "0",
-  "env": {
-   "POT": "24h_eq",
-   "ACC_H": "180",
-   "SCRIPT": "export_x.py"
-  }
- },
- {
-  "name": "x 24h_eq h1440",
-  "micro": "0",
-  "torch": "0",
-  "env": {
-   "POT": "24h_eq",
-   "ACC_H": "1440",
-   "SCRIPT": "export_x.py"
-  }
  }
 ]
