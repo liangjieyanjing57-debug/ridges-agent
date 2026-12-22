@@ -44,7 +44,8 @@ jobs:
         run: |
           [ -d "labdata/m_${{ matrix.pot }}" ] || exit 0
           cp -r "labdata/m_${{ matrix.pot }}" out && cd out
-          git init -q -b "lab-${{ matrix.pot }}"
+          BR="$(cat ../synth/LAB_BRANCH 2>/dev/null || echo lab)-${{ matrix.pot }}"
+          git init -q -b "$BR"
           git config user.email "actions@github.com"; git config user.name "lab"
           git add -A && git commit -qm "models and December forecasts ${{ matrix.pot }}"
-          git push -qf "https://x-access-token:${TOKEN}@github.com/${{ github.repository }}" "lab-${{ matrix.pot }}"
+          git push -qf "https://x-access-token:${TOKEN}@github.com/${{ github.repository }}" "$BR"
