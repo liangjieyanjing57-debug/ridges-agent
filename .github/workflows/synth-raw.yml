@@ -1,0 +1,68 @@
+# Binned counts from the public raw forecasts of SN50 (public data only). Triggered by editing synth/RAW (DAY, HOURS, CHECK, COMPS).
+name: synth-raw
+on:
+  push:
+    branches: [main]
+    paths: [synth/RAW]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      jobs: ${{ steps.p.outputs.jobs }}
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - id: p
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json
+          e = dict(l.strip().split("=", 1) for l in open("synth/RAW") if "=" in l)
+          A = "BTC ETH SOL XRP HYPE XAU SP500 NVDAX GOOGLX TSLAX AAPLX WTIOIL SPCX".split()
+          only = (e.get("ASSETS") or "").split(",") if e.get("ASSETS") else A
+          print("jobs=" + json.dumps([{"comp": c, "asset": a, "day": d, "hours": e.get("HOURS", "0-23"), "check": e.get("CHECK", "0")} for d in e["DAY"].split(",") for c in e.get("COMPS", "1h,24h").split(",") for a in (A[:5] if c == "1h" else A) if a in only]))
+          PY
+  raw:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        j: ${{ fromJson(needs.plan.outputs.jobs) }}
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install -q numpy pandas pyarrow orjson
+      - run: COMP=${{ matrix.j.comp }} ASSET=${{ matrix.j.asset }} DAY=${{ matrix.j.day }} HOURS=${{ matrix.j.hours }} CHECK=${{ matrix.j.check }} python -u synth/raw_counts.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: raw-${{ matrix.j.day }}-${{ matrix.j.comp }}-${{ matrix.j.asset }}
+          path: rawout
+          if-no-files-found: ignore
+  merge:
+    needs: raw
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with: {path: all}
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          pip install -q pandas pyarrow
+          python - <<'PY'
+          import glob, os, pandas as pd
+          G = {}
+          for f in glob.glob("all/raw-*/*.parquet"):
+              n = f.split("/")[1]; day = n[4:14]; comp = n[15:].split("-")[0]; G.setdefault((day, comp), []).append(pd.read_parquet(f))
+          os.makedirs("out", exist_ok=True)
+          for (day, comp), v in G.items(): d = pd.concat(v, ignore_index=True); d.to_parquet(f"out/{day}_{comp}.parquet", index=False, compression="zstd"); print(day, comp, len(d), sorted(d.asset.unique()))
+          PY
+          cd out && git init -q -b raw-counts && git config user.email "actions@github.com" && git config user.name "raw-counts" && git add -A && git commit -qm "binned counts from the public raw forecasts" && git push -qf "https://x-access-token:${TOKEN}@github.com/${{ github.repository }}" raw-counts
