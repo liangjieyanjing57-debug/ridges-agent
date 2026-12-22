@@ -111,8 +111,8 @@ class Micro:
     def var(s, k, e, w): return L.lg(4 * s.win(k, e, w))          # per minute, log
 
 
-def micro_features(a, T, x, cut):
-    base = x["_base"].to_numpy(); own = MIC.get(a); f = {}
+def micro_features(a, T, x, cut, hype=False):
+    base = x["_base"].to_numpy(); own = MIC.get(a) if a != "HYPE" or hype else None; f = {}
     if own is not None:
         e = own.end(T, cut)
         for w in own.W:
@@ -125,12 +125,12 @@ def micro_features(a, T, x, cut):
     for w in (4, 8, 20, 60):                                      # the market as a whole: same measure in the other coins
         v = []
         for o, q in MIC.items():
-            if o != a: e = q.end(T, cut); v.append(q.var("p5", e, w) - q.var("p5", e, 5760))
+            if o != a and o != "HYPE": e = q.end(T, cut); v.append(q.var("p5", e, w) - q.var("p5", e, 5760))
         f[f"mk_mean_{w}"] = np.mean(v, 0); f[f"mk_max_{w}"] = np.max(v, 0)
     for k, v in f.items(): x[k] = np.asarray(v, "float32")
 
 
-def seasonal(X, y, h, step):
+def seasonal(X, y, h, step, lag=1):
     """how large is this window usually against the day before, at this minute of the week (26 weeks, 8 weeks, all coins together)
     and at this time of day (last 20 days of the same type)? New York clock and UTC clock. Uses only windows that are over."""
     t, i = X["_T"].to_numpy(), X["_i"].to_numpy(); o = np.array([off(a) for a in ASSETS])[i]; n = (t - o) // step; n0 = n.min(); N = int(n.max() - n0 + 1); A = len(ASSETS); Y = np.full((N, A), np.nan); Y[n - n0, i] = np.clip(y, -3, 3)
@@ -141,9 +141,9 @@ def seasonal(X, y, h, step):
         if ny: q = li - k - l0; j = np.where(q >= 0, back[np.maximum(q, 0)], -1)
         return np.where((j >= 0)[(...,) + (None,) * (v.ndim - 1)], v[np.maximum(j, 0)], np.nan)
     for nme, ny in (("ny", True), ("utc", False)):
-        S = [at(ym, k * W, ny) for k in range(1, 53)]
+        S = [at(ym, k * W, ny) for k in range(lag, 53)]
         for w in (8, 26, 52): f[f"se_w{w}_{nme}"] = np.nanmean(S[:w], 0)
-    So = [at(Yc, k * W, True) for k in range(1, 27)]; own = np.nanmean(So, 0)
+    So = [at(Yc, k * W, True) for k in range(lag, 27)]; own = np.nanmean(So, 0)
     we = (((li % W) * step // 60 + 3 * 1440) % 10080) >= 5 * 1440; dl = 1 if h < 1430 else 2       # day type by New York clock (1970-01-01 was a Thursday)
     D = [at(np.where(np.isfinite(ym), ym, np.nan), k * Q, True) for k in range(dl, 29)]; T_ = [at(we.astype(float), k * Q, True) for k in range(dl, 29)]; same = [np.where(q == we, d, np.nan) for d, q in zip(D, T_)]; f["se_d28_ny"] = np.nanmean(same, 0)
     for k, v in f.items(): X[k] = v[n - n0].astype("float32")
@@ -152,7 +152,7 @@ def seasonal(X, y, h, step):
 
 HS = [int(q) for q in os.environ.get("ACC_H", ",".join(map(str, HS))).split(",")]
 VAR = json.loads(os.environ["ACC_VARIANTS"])          # {"name": {"last": 2, "cut": 45, "drop": "prefix"}}
-MIC = {a: Micro(a) for a in CR[:4] if os.path.exists(f"micro/{a}.parquet")} if any("cut" in v for v in VAR.values()) else {}; print("micro", {a: (q.n, str(pd.Timestamp(q.t0, unit="s"))[:10]) for a, q in MIC.items()}, f"{time.time()-t0:.0f}s", flush=True)
+MIC = {a: Micro(a) for a in CR if os.path.exists(f"micro/{a}.parquet")} if any("cut" in v for v in VAR.values()) else {}; print("micro", {a: (q.n, str(pd.Timestamp(q.t0, unit="s"))[:10]) for a, q in MIC.items()}, f"{time.time()-t0:.0f}s", flush=True)
 if os.environ.get("MORE") == "1":
     for a in ASSETS: q = PROF[a].P[-1]; print(f"  h0 profile {a:7s} cash/closed {q[20:32].mean()/q[96:144].mean():6.1f}  cash/night {q[20:32].mean()/q[2:8].mean():5.1f} bars {BARS[a].n}")
 FOLDS = [("2026-06-01", "2026-09-01"), ("2026-09-01", "2026-12-01")] if not EQ else [("2026-09-15", "2026-10-22"), ("2026-10-22", "2026-12-01")]
@@ -163,11 +163,11 @@ for h in HS:
         for i, a in enumerate(ASSETS):
             b = BARS[a]; st = 600 if EQ and h <= 30 else step; T = np.arange(((b.t0 + warm) // st + 1) * st + off(a), min(b.t0 + 60 * (b.n - 1), V2 - 60 * h), st)
             x = build(a, b, PROF.get(a), T, h, cls(a), i, v.get("last", 3))
-            if "cut" in v: micro_features(a, T, x, v["cut"])
+            if "cut" in v: micro_features(a, T, x, v["cut"], bool(v.get("hype")))
             x["_main"] = (a in MAIN) if EQ else True; x["_i"] = i; X.append(x)
         X = pd.concat(X, ignore_index=True); r = X["_ret"].to_numpy(); t = X["_T"].to_numpy(); base = X["_base"].to_numpy(); mn = X["_main"].to_numpy(bool); w0 = np.where(mn, 1., .5)
         y = (X["_rvT"] - X["_base"]).to_numpy(); g = np.isfinite(y) & np.isfinite(r) & np.isfinite(X["dev2880" if EQ else "rv40320"].to_numpy()); emb = 60 * h + (7200 if EQ else 86400)
-        if v.get("seas"): seasonal(X, np.where(g, y, np.nan), h, 600 if EQ and h <= 30 else step)
+        if v.get("seas"): seasonal(X, np.where(g, y, np.nan), h, 600 if EQ and h <= 30 else step, int(v.get("slag", 1)))
         if "g0" not in res: res["g0"] = pd.DataFrame({"i": X["_i"], "t": t, "sref": np.exp(.5 * base) * np.sqrt(h)}); G0 = g.copy(); G0S = res["g0"]["sref"].to_numpy()
         fe = fe0 + [c for c in X.columns if c.startswith(("m_", "mk_", "se_")) and not any(c.startswith(q) for q in v.get("drop", "").split(",") if q)]
         for f0, f1 in FOLDS:
