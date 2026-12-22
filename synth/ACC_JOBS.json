@@ -1,22 +1,58 @@
 [
  {
-  "name": "seq 1h",
-  "micro": "1",
-  "torch": "1",
-  "env": {
-   "POT": "1h",
-   "ACC_H": "5",
-   "SCRIPT": "seq.py"
-  }
- },
- {
-  "name": "seq 24h_crypto",
+  "name": "iv 24h_crypto h30",
   "micro": "1",
   "torch": "1",
   "env": {
    "POT": "24h_crypto",
-   "ACC_H": "5",
-   "SCRIPT": "seq.py"
+   "ACC_H": "30",
+   "SCRIPT": "ivtest.py",
+   "NET": "{\"width\": [384, 192, 96], \"epochs\": 16, \"drop\": 0.2}"
+  }
+ },
+ {
+  "name": "iv 24h_crypto h180",
+  "micro": "1",
+  "torch": "1",
+  "env": {
+   "POT": "24h_crypto",
+   "ACC_H": "180",
+   "SCRIPT": "ivtest.py",
+   "NET": "{\"width\": [384, 192, 96], \"epochs\": 16, \"drop\": 0.2}"
+  }
+ },
+ {
+  "name": "iv 24h_crypto h1440",
+  "micro": "0",
+  "torch": "1",
+  "env": {
+   "POT": "24h_crypto",
+   "ACC_H": "1440",
+   "SCRIPT": "ivtest.py",
+   "NET": "{\"width\": [192, 96], \"epochs\": 12, \"drop\": 0.1}",
+   "M0": "2019-11"
+  }
+ },
+ {
+  "name": "iv 1h h15",
+  "micro": "1",
+  "torch": "1",
+  "env": {
+   "POT": "1h",
+   "ACC_H": "15",
+   "SCRIPT": "ivtest.py",
+   "NET": "{\"width\": [384, 192, 96], \"epochs\": 16, \"drop\": 0.2}"
+  }
+ },
+ {
+  "name": "iv 1h h60",
+  "micro": "1",
+  "torch": "1",
+  "env": {
+   "POT": "1h",
+   "ACC_H": "60",
+   "SCRIPT": "ivtest.py",
+   "NET": "{\"width\": [384, 192, 96], \"epochs\": 16, \"drop\": 0.2}"
   }
  }
 ]

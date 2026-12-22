@@ -25,11 +25,12 @@ CLS = {"XAU": 2, "SP500": 1, "NVDAX": 0, "GOOGLX": 0, "TSLAX": 0, "AAPLX": 0, "W
 CR = ["BTC", "ETH", "SOL", "XRP", "HYPE"]; HS = {"1h": [5, 15, 30, 60], "24h_crypto": [5, 30, 180, 1440], "24h_eq": [5, 30, 180, 1440]}
 A24 = CR + ["XAU", "SP500", "NVDAX", "GOOGLX", "TSLAX", "AAPLX", "WTIOIL", "SPCX"]
 off = lambda pot, a: 0 if pot == "1h" else 60 * (A24.index(a) % 5)
-# (width, degrees of freedom) by position of the window: inside a closure / open at the start of trading / day-ahead without closure.
-# Learned on out-of-fold errors before December 2026 (49 weeks for the equity-type markets, 198 weeks for the coins).
-SHAPE = {"24h_eq": {"in": {5: (.65, 3), 30: (.9, 3), 180: (.7, 3), 1440: (.6, 3)}, "out": {30: (1., 30), 180: (1., 30)}, "no": {1440: (1., 30)}},
-         "24h_crypto": {"in": {1440: (.7, 3)}, "out": {30: (1., 30), 180: (1., 30), 1440: (.9, 30)}, "no": {1440: (.9, 30)}},
-         "1h": {"in": {}, "out": {15: (1., 30), 30: (1., 30), 60: (1., 30)}, "no": {}}}
+# (width, degrees of freedom) by position of the window: "in" = all of it inside a closure of the US markets, "out" = it starts
+# inside and contains the reopening; everything else gets the usual width. Learned on out-of-fold errors before December 2026
+# (49 weeks for the equity-type markets, 198 weeks for the coins); December was only used to choose between equally good values.
+SHAPE = {"24h_eq": {"in": {5: (.9, 3), 30: (1., 3), 180: (.8, 3), 1440: (.8, 3)}, "out": {30: (1.1, 30), 180: (1.1, 30)}},
+         "24h_crypto": {"in": {1440: (.8, 3)}, "out": {30: (1.1, 30), 180: (1.1, 30)}},
+         "1h": {"out": {15: (1.1, 30), 30: (1.1, 30), 60: (1.1, 30)}}}
 # Windows that contain a scheduled US release: 0.9 of the size seen at past releases (before December 2026) instead of the usual
 # width. minutes from T to the release (rounded to 15) -> {horizon: multiple of the expected size}
 RELEASE = {
