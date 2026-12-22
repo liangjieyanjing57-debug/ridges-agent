@@ -30,8 +30,11 @@ EP = os.environ.get("SN50_ENDPOINT", "https://synth.arbos.life")
 VALIDATOR = "5Gy7xTzDwXYw4JV1TUUUt28PwUTQ95HBCYFJMwkaDmnbQUJ5"
 A1H = ["BTC", "ETH", "SOL", "XRP", "HYPE"]
 A24 = ["BTC", "ETH", "SOL", "XRP", "HYPE", "XAU", "SP500", "NVDAX", "GOOGLX", "TSLAX", "AAPLX", "WTIOIL", "SPCX"]
-COMP = {"1h": dict(ti=60, tl=3600, window=120, lead=110),
-        "24h": dict(ti=300, tl=86400, window=240, lead=110)}
+COMP = {"1h": dict(ti=60, tl=3600, window=120),
+        "24h": dict(ti=300, tl=86400, window=240)}
+# Seconds before the start at which a forecast is built. The last minute bar closes 60 s before the start; for the coins the
+# second bars are used up to 45 s before it. A round has at most 8 forecasts of about 1 to 2 s each.
+LEAD = {a: (43 if a in A1H else 57) for a in A24}
 LOG_DIR = Path(os.environ.get("SN50_PUSH_LOG", Path.home() / "synth_push"))
 LOG_DIR.mkdir(parents=True, exist_ok=True)
 SESSION = requests.Session()
@@ -161,11 +164,12 @@ def selftest(kp):
     h = sync_clock()
     log(f"HEALTH {h} clock offset {OFFSET:+.2f}s")
     for comp, asset in (("24h", "SP500"), ("1h", "HYPE")):
-        T = int(math.ceil((now() + 300) / 60) * 60)
+        T = int(now() // 60 * 60)            # the minute that has just started: all its inputs exist
         t0 = time.time()
         si, out_json = build(comp, asset, T)
         log(f"BUILD_OK {comp} {asset}: {len(out_json) // 1024}KB in {time.time() - t0:.1f}s (not sent)")
     T = int(math.ceil((now() + 30) / 60) * 60)
+    time.sleep(max(0.0, T - now() - LEAD["BTC"]))
     log(f"TEST SEND 1h BTC round {iso(T)}")
     code = run_job(kp, "1h", "BTC", T)
     log("SELFTEST " + ("OK" if code in (202, 409) else f"FAILED (code {code})"))
@@ -186,7 +190,7 @@ def loop(kp):
         due = []
         for T in range(int(math.ceil(t / 60) * 60), int(t) + 300, 60):
             for comp, asset in jobs_for(T):
-                if (comp, asset, T) not in done and t >= T - COMP[comp]["lead"]:
+                if (comp, asset, T) not in done and t >= T - LEAD[asset]:
                     due.append((T, comp, asset))
         if not due:
             time.sleep(0.5)

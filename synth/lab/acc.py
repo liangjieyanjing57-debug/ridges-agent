@@ -166,7 +166,13 @@ for h in HS:
             if "cut" in v: micro_features(a, T, x, v["cut"], bool(v.get("hype")))
             x["_main"] = (a in MAIN) if EQ else True; x["_i"] = i; X.append(x)
         X = pd.concat(X, ignore_index=True); r = X["_ret"].to_numpy(); t = X["_T"].to_numpy(); base = X["_base"].to_numpy(); mn = X["_main"].to_numpy(bool); w0 = np.where(mn, 1., .5)
-        y = (X["_rvT"] - X["_base"]).to_numpy(); g = np.isfinite(y) & np.isfinite(r) & np.isfinite(X["dev2880" if EQ else "rv40320"].to_numpy()); emb = 60 * h + (7200 if EQ else 86400)
+        y = (X["_rvT"] - X["_base"]).to_numpy()
+        if v.get("tgt"):
+            y2 = np.full(len(y), np.nan)
+            for i, a in enumerate(ASSETS):
+                if a in MIC and a != "HYPE": q = MIC[a]; j = np.flatnonzero(X["_i"].to_numpy() == i); e = (t[j] + 60 + 60 * h - q.t0) // 15; y2[j] = L.lg(4 * q.win("r5" if v["tgt"] != "p5" else "p5", e, 4 * h)) - base[j]; ok_ = np.isfinite(y2[j]) & np.isfinite(y[j]) & (np.abs(y[j]) < 8); y2[j] += np.median(y[j][ok_] - y2[j][ok_])
+            y = np.where(np.isfinite(y2) & np.isfinite(y), v.get("mix", 1.) * y2 + (1 - v.get("mix", 1.)) * y, y)
+        g = np.isfinite(y) & np.isfinite(r) & np.isfinite(X["dev2880" if EQ else "rv40320"].to_numpy()); emb = 60 * h + (7200 if EQ else 86400)
         if v.get("seas"): seasonal(X, np.where(g, y, np.nan), h, 600 if EQ and h <= 30 else step, int(v.get("slag", 1)))
         if "g0" not in res: res["g0"] = pd.DataFrame({"i": X["_i"], "t": t, "sref": np.exp(.5 * base) * np.sqrt(h)}); G0 = g.copy(); G0S = res["g0"]["sref"].to_numpy()
         fe = fe0 + [c for c in X.columns if c.startswith(("m_", "mk_", "se_")) and not any(c.startswith(q) for q in v.get("drop", "").split(",") if q)]

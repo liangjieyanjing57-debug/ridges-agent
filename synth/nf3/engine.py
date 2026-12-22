@@ -27,8 +27,8 @@ A24 = CR + ["XAU", "SP500", "NVDAX", "GOOGLX", "TSLAX", "AAPLX", "WTIOIL", "SPCX
 off = lambda pot, a: 0 if pot == "1h" else 60 * (A24.index(a) % 5)
 # (width, degrees of freedom) by position of the window: inside a closure / open at the start of trading / day-ahead without closure.
 # Learned on out-of-fold errors before December 2026 (49 weeks for the equity-type markets, 198 weeks for the coins).
-SHAPE = {"24h_eq": {"in": {5: (.55, 3), 30: (.8, 3), 180: (.6, 3), 1440: (.5, 3)}, "out": {30: (1., 30), 180: (1., 30)}, "no": {1440: (1., 30)}},
-         "24h_crypto": {"in": {180: (.7, 30), 1440: (.6, 3)}, "out": {30: (1., 30), 180: (1., 30), 1440: (.9, 30)}, "no": {1440: (.9, 30)}},
+SHAPE = {"24h_eq": {"in": {5: (.65, 3), 30: (.9, 3), 180: (.7, 3), 1440: (.6, 3)}, "out": {30: (1., 30), 180: (1., 30)}, "no": {1440: (1., 30)}},
+         "24h_crypto": {"in": {1440: (.7, 3)}, "out": {30: (1., 30), 180: (1., 30), 1440: (.9, 30)}, "no": {1440: (.9, 30)}},
          "1h": {"in": {}, "out": {15: (1., 30), 30: (1., 30), 60: (1., 30)}, "no": {}}}
 # Windows that contain a scheduled US release: 0.9 of the size seen at past releases (before December 2026) instead of the usual
 # width. minutes from T to the release (rounded to 15) -> {horizon: multiple of the expected size}

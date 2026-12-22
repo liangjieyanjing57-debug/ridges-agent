@@ -6,6 +6,7 @@ feeds the last CONTEXT_DAYS to modeling.simulate().
 """
 from __future__ import annotations
 
+import importlib
 import importlib.util
 import os
 import threading
@@ -190,14 +191,40 @@ def _nf_paths(asset, start_time, time_increment, time_length):
     return px
 
 
+_nf3_mod = None
+
+
+def _nf3_paths(asset, start_time, time_increment, time_length):
+    """Version 3 (synth/miner/nf3, 2026-12-23). Any problem raises; the caller then tries version 2, then the oldest model."""
+    global _nf3_mod
+    if _nf3_mod is None:
+        import sys
+        d = HERE / "nf3"
+        sp = importlib.util.spec_from_file_location("nf3", d / "__init__.py", submodule_search_locations=[str(d)])
+        m = importlib.util.module_from_spec(sp)
+        sys.modules["nf3"] = m
+        sp.loader.exec_module(m)
+        _nf3_mod = importlib.import_module("nf3.live")
+    T = int(pd.Timestamp(start_time).timestamp())
+    px, sc = _nf3_mod.forecast(asset, T, time_length)
+    if px.shape != (1000, time_length // time_increment + 1) or not np.isfinite(px).all() or (px <= 0).any():
+        raise ValueError(f"bad paths {px.shape}")
+    with open(CACHE_DIR / "nf3_scales.csv", "a") as f:
+        f.write(f"{int(time.time())},{asset},{T},{time_length}," + ",".join(f"{h}:{v[0]:.4f}" for h, v in sorted(sc.items())) + "\n")
+    return px
+
+
 def generate_simulations(asset="BTC", start_time: str = "", time_increment=300, time_length=86400, num_simulations=1):
     if start_time == "":
         raise ValueError("Start time must be provided.")
     if num_simulations == 1000 and (time_length, time_increment) in ((86400, 300), (3600, 60)) and os.environ.get("NF_OFF") != "1":
-        try:
-            return convert_prices_to_time_format(_nf_paths(asset, start_time, time_increment, time_length).tolist(), start_time, time_increment)
-        except Exception as e:
-            print(f"NF_FAIL {asset} {time_length}: {e!r}"[:300] + " -> previous model", flush=True)
+        for tag, fn, nxt in (("NF3", _nf3_paths, "version 2"), ("NF", _nf_paths, "previous model")):
+            if tag == "NF3" and not (HERE / "nf3" / "live.py").exists():
+                continue
+            try:
+                return convert_prices_to_time_format(fn(asset, start_time, time_increment, time_length).tolist(), start_time, time_increment)
+            except Exception as e:
+                print(f"{tag}_FAIL {asset} {time_length}: {e!r}"[:300] + f" -> {nxt}", flush=True)
     if time_length in (86400, 3600):
         _iv_setup()
     days = int(getattr(model, "CONTEXT_DAYS", 10))
