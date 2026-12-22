@@ -36,7 +36,7 @@ trap restore ERR
 echo "== 4/6 install"
 rm -rf "$D/nf"; cp -r "$TMP/nf" "$D/nf"; cp "$TMP/live_sim.py" "$D/live_sim.py"; cp "$TMP/push_miner.py" push_miner.py
 
-echo "== 5/6 build all 18 forecasts with the new model (the first time it downloads price history: 2 to 5 minutes)"
+echo "== 5/6 build all 18 forecasts with the new model (the first time it downloads price history: 5 to 10 minutes)"
 PYTHONPATH=. nice -n 19 $PY -u - <<'PY'
 import json, time, sys
 import numpy as np, push_miner as P
