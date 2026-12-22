@@ -5,7 +5,7 @@ on:
     branches: [main]
     paths: [synth/ACC_JOBS.json]
 permissions:
-  contents: read
+  contents: write
   actions: read
 jobs:
   plan:
@@ -58,3 +58,12 @@ jobs:
           for k, v in json.loads(os.environ["JOB_ENV"]).items(): print(f"export {k}={shlex.quote(v if isinstance(v, str) else json.dumps(v))}")
           PY
           . ./job_env.sh; mkdir -p labdata; python -u "synth/lab/${SCRIPT:-acc.py}"
+      - name: publish
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NAME: ${{ matrix.name }}
+        run: |
+          [ -d pub ] && [ -n "$(ls pub)" ] || exit 0
+          BR="acc-$(echo "$NAME" | tr -c 'a-zA-Z0-9\n' '-')"; cd pub
+          git init -q -b "$BR"; git config user.email "actions@github.com"; git config user.name "lab"
+          git add -A && git commit -qm "research output: $NAME"; git push -qf "https://x-access-token:${TOKEN}@github.com/${{ github.repository }}" "$BR"
