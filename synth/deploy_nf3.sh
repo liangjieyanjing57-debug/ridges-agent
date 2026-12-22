@@ -5,8 +5,8 @@
 # forecasts with the NEW model, measures the busiest minute of the hour, sends one real test round, restarts synth-push. If any
 # check fails, the previous files are put back and the service is not restarted. SN11 is not touched.
 set -euo pipefail
-REL="https://raw.githubusercontent.com/liangjieyanjing57-debug/ridges-agent/b8edddaba749223d4020597ceb0ecb1506c032e8/nf3.tar.gz"
-SHA="b111aecd74c198ef2ac8ad47a920a38f6f1185d16103147db11cbea479fe8ef1"
+REL="https://raw.githubusercontent.com/liangjieyanjing57-debug/ridges-agent/f97f2a454e5274e83abf1ca58706cfcad246f927/nf3.tar.gz"
+SHA="bd1544767521ae56c057007b8c35f5436040379abb575209f9e49e606698a3c0"
 export PATH="$HOME/.local/bin:$PATH"
 cd "$HOME/synth-subnet"
 D=synth/miner; PY=.venv/bin/python; BK=$D/backup_before_nf3; TMP="$(mktemp -d)"

@@ -31,7 +31,7 @@ def _binance(a, s, e):
     """closed bars opening in [s, e]"""
     out = []
     while s <= e:
-        k = json.loads(_get(f"{API}?symbol={a}USDT&interval=1m&startTime={s*1000}&endTime={e*1000+59999}&limit=1000"))
+        k = json.loads(_get(f"{API}?symbol={a}USDT&interval=1m&startTime={s*1000}&endTime={e*1000+59999}&limit=1000", timeout=7))
         if not k: break
         out += [(r[0] // 1000, float(r[2]), float(r[3]), float(r[4]), float(r[5]), float(r[8]), float(r[9])) for r in k if r[0] // 1000 <= e]; s = k[-1][0] // 1000 + 60
         if len(k) < 1000: break
@@ -41,7 +41,7 @@ def _binance(a, s, e):
 def _hl(a, s, e):
     out = []
     while s <= e:
-        k = json.loads(_get(HL, json.dumps({"type": "candleSnapshot", "req": {"coin": HLC[a], "interval": "1m", "startTime": s * 1000, "endTime": e * 1000 + 59999}}).encode()))
+        k = json.loads(_get(HL, json.dumps({"type": "candleSnapshot", "req": {"coin": HLC[a], "interval": "1m", "startTime": s * 1000, "endTime": e * 1000 + 59999}}).encode(), timeout=7))
         if not k: break
         out += [(int(r["t"]) // 1000, float(r["c"])) for r in k if int(r["t"]) // 1000 <= e]; n = int(k[-1]["t"]) // 1000 + 60
         if n <= s or len(k) < 500: break
@@ -163,7 +163,7 @@ def dvol(T):
     if "d" not in _dv or T - _dv["at"] > 1500:
         out = {}
         for c in ("BTC", "ETH"):
-            j = json.loads(_get(f"https://www.deribit.com/api/v2/public/get_volatility_index_data?currency={c}&start_timestamp={(T-90*3600)*1000}&end_timestamp={T*1000}&resolution=3600"))
+            j = json.loads(_get(f"https://www.deribit.com/api/v2/public/get_volatility_index_data?currency={c}&start_timestamp={(T-90*3600)*1000}&end_timestamp={T*1000}&resolution=3600", timeout=6))
             r = sorted((int(q[0]) // 1000, float(q[4])) for q in j["result"]["data"]); out[c] = (np.array([q[0] for q in r]), np.array([q[1] for q in r]))
         _dv.update(d=out, at=T)
     return _dv["d"]
