@@ -1,110 +1,122 @@
 [
  {
-  "name": "cross 24h_eq h1440",
-  "micro": "0",
-  "env": {
-   "POT": "24h_eq",
-   "ACC_H": "1440",
-   "SCRIPT": "cross.py"
-  }
- },
- {
-  "name": "cross 24h_eq h180",
-  "micro": "0",
-  "env": {
-   "POT": "24h_eq",
-   "ACC_H": "180",
-   "SCRIPT": "cross.py"
-  }
- },
- {
-  "name": "cross 24h_eq h30",
-  "micro": "0",
-  "env": {
-   "POT": "24h_eq",
-   "ACC_H": "30",
-   "SCRIPT": "cross.py"
-  }
- },
- {
-  "name": "cross 24h_eq h5",
-  "micro": "0",
-  "env": {
-   "POT": "24h_eq",
-   "ACC_H": "5",
-   "SCRIPT": "cross.py"
-  }
- },
- {
-  "name": "cross 24h_crypto h1440",
-  "micro": "0",
-  "env": {
-   "POT": "24h_crypto",
-   "ACC_H": "1440",
-   "SCRIPT": "cross.py"
-  }
- },
- {
-  "name": "cross 24h_crypto h180",
-  "micro": "0",
-  "env": {
-   "POT": "24h_crypto",
-   "ACC_H": "180",
-   "SCRIPT": "cross.py"
-  }
- },
- {
-  "name": "cross 24h_crypto h30",
-  "micro": "0",
-  "env": {
-   "POT": "24h_crypto",
-   "ACC_H": "30",
-   "SCRIPT": "cross.py"
-  }
- },
- {
-  "name": "cross 24h_crypto h5",
-  "micro": "0",
-  "env": {
-   "POT": "24h_crypto",
-   "ACC_H": "5",
-   "SCRIPT": "cross.py"
-  }
- },
- {
-  "name": "cross 1h h5",
+  "name": "seas 1h h5",
   "micro": "0",
   "env": {
    "POT": "1h",
    "ACC_H": "5",
-   "SCRIPT": "cross.py"
+   "ACC_VARIANTS": "{\"last3\": {\"last\": 3}, \"+seasonal\": {\"last\": 3, \"seas\": 1}}"
   }
  },
  {
-  "name": "cross 1h h15",
+  "name": "seas 1h h15",
   "micro": "0",
   "env": {
    "POT": "1h",
    "ACC_H": "15",
-   "SCRIPT": "cross.py"
+   "ACC_VARIANTS": "{\"last3\": {\"last\": 3}, \"+seasonal\": {\"last\": 3, \"seas\": 1}}"
   }
  },
  {
-  "name": "cross 1h h30",
+  "name": "seas 1h h30",
   "micro": "0",
   "env": {
    "POT": "1h",
    "ACC_H": "30",
-   "SCRIPT": "cross.py"
+   "ACC_VARIANTS": "{\"last3\": {\"last\": 3}, \"+seasonal\": {\"last\": 3, \"seas\": 1}}"
   }
  },
  {
-  "name": "cross 1h h60",
+  "name": "seas 1h h60",
   "micro": "0",
   "env": {
    "POT": "1h",
    "ACC_H": "60",
-   "SCRIPT": "cross.py"
+   "ACC_VARIANTS": "{\"last3\": {\"last\": 3}, \"+seasonal\": {\"last\": 3, \"seas\": 1}}"
+  }
+ },
+ {
+  "name": "seas 24h_crypto h5",
+  "micro": "0",
+  "env": {
+   "POT": "24h_crypto",
+   "ACC_H": "5",
+   "ACC_VARIANTS": "{\"last3\": {\"last\": 3}, \"+seasonal\": {\"last\": 3, \"seas\": 1}}"
+  }
+ },
+ {
+  "name": "seas 24h_crypto h30",
+  "micro": "0",
+  "env": {
+   "POT": "24h_crypto",
+   "ACC_H": "30",
+   "ACC_VARIANTS": "{\"last3\": {\"last\": 3}, \"+seasonal\": {\"last\": 3, \"seas\": 1}}"
+  }
+ },
+ {
+  "name": "seas 24h_crypto h180",
+  "micro": "0",
+  "env": {
+   "POT": "24h_crypto",
+   "ACC_H": "180",
+   "ACC_VARIANTS": "{\"last3\": {\"last\": 3}, \"+seasonal\": {\"last\": 3, \"seas\": 1}}"
+  }
+ },
+ {
+  "name": "seas 24h_crypto h1440",
+  "micro": "0",
+  "env": {
+   "POT": "24h_crypto",
+   "ACC_H": "1440",
+   "ACC_VARIANTS": "{\"last3\": {\"last\": 3}, \"+seasonal\": {\"last\": 3, \"seas\": 1}}"
+  }
+ },
+ {
+  "name": "seas 24h_eq a",
+  "micro": "0",
+  "env": {
+   "POT": "24h_eq",
+   "ACC_H": "5,30",
+   "ACC_VARIANTS": "{\"last3\": {\"last\": 3}, \"+seasonal\": {\"last\": 3, \"seas\": 1}}"
+  }
+ },
+ {
+  "name": "seas 24h_eq b",
+  "micro": "0",
+  "env": {
+   "POT": "24h_eq",
+   "ACC_H": "180,1440",
+   "ACC_VARIANTS": "{\"last3\": {\"last\": 3}, \"+seasonal\": {\"last\": 3, \"seas\": 1}}"
+  }
+ },
+ {
+  "name": "hist 24h_crypto 1440,180",
+  "micro": "0",
+  "env": {
+   "POT": "24h_crypto",
+   "ACC_H": "1440,180",
+   "M0": "2019-11",
+   "ACC_VARIANTS": "{\"from 2023-02\": {\"last\": 3, \"tmin\": \"2023-02-15\"}, \"from 2022\": {\"last\": 3, \"tmin\": \"2022-01-01\"}, \"from 2021\": {\"last\": 3, \"tmin\": \"2021-01-01\"}, \"from 2020\": {\"last\": 3, \"tmin\": \"2020-01-01\"}}"
+  }
+ },
+ {
+  "name": "hist 24h_crypto 30,5",
+  "micro": "0",
+  "env": {
+   "POT": "24h_crypto",
+   "ACC_H": "30,5",
+   "M0": "2019-11",
+   "ACC_VARIANTS": "{\"from 2023-02\": {\"last\": 3, \"tmin\": \"2023-02-15\"}, \"from 2022\": {\"last\": 3, \"tmin\": \"2022-01-01\"}, \"from 2021\": {\"last\": 3, \"tmin\": \"2021-01-01\"}, \"from 2020\": {\"last\": 3, \"tmin\": \"2020-01-01\"}}"
+  }
+ },
+ {
+  "name": "hist 1h 60,30",
+  "micro": "0",
+  "env": {
+   "POT": "1h",
+   "ACC_H": "60,30",
+   "M0": "2019-11",
+   "ACC_VARIANTS": "{\"from 2023-02\": {\"last\": 3, \"tmin\": \"2023-02-15\"}, \"from 2022\": {\"last\": 3, \"tmin\": \"2022-01-01\"}, \"from 2021\": {\"last\": 3, \"tmin\": \"2021-01-01\"}, \"from 2020\": {\"last\": 3, \"tmin\": \"2020-01-01\"}}"
   }
  }
 ]

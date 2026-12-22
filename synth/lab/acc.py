@@ -21,9 +21,9 @@ rq = lambda rel: (lambda r: None if r is None else pq.read_table(io.BytesIO(r)).
 
 
 def dvol(ccy):
-    f = f"{L.DIR}/dvol_{ccy}.parquet"
+    f = f"{L.DIR}/dvol21_{ccy}.parquet"
     if os.path.exists(f): return pd.read_parquet(f)
-    out, a = [], ts("2023-01-01")
+    out, a = [], ts("2021-04-01")
     while a < END + 86400:
         b = a + 900 * 3600; j = json.loads(L.fetch(f"https://www.deribit.com/api/v2/public/get_volatility_index_data?currency={ccy}&start_timestamp={a*1000}&end_timestamp={b*1000}&resolution=3600"))
         out += [(int(r[0]) // 1000, float(r[4])) for r in j["result"]["data"]]; a = b
@@ -61,8 +61,8 @@ def build(a, b, p, T, h, cls, i, last=None):
     else:
         x = L.features(b, T, h, btc=None if a == "BTC" else BARS["BTC"], last=last); x["asset"] = i
         for ccy in ("BTC", "ETH"):                       # hourly closes: the last COMPLETE hour before the forecast
-            d = DV[ccy]; k = np.searchsorted(d["t"].to_numpy(), np.asarray(T) - 3600 - 60 * last, side="right") - 1; k = np.maximum(k, 0)
-            lv = 2 * np.log(d["v"].to_numpy()[k] / 100) - np.log(365 * 1440); x[f"iv_{ccy}"] = lv - x["_base"]; x[f"iv_{ccy}_ch"] = lv - (2 * np.log(d["v"].to_numpy()[np.maximum(k - 24, 0)] / 100) - np.log(365 * 1440))
+            d = DV[ccy]; k = np.searchsorted(d["t"].to_numpy(), np.asarray(T) - 3600 - 60 * last, side="right") - 1; k0 = k; k = np.maximum(k, 0)
+            lv = np.where(k0 < 24, np.nan, 2 * np.log(d["v"].to_numpy()[k] / 100) - np.log(365 * 1440)); x[f"iv_{ccy}"] = lv - x["_base"]; x[f"iv_{ccy}_ch"] = lv - (2 * np.log(d["v"].to_numpy()[np.maximum(k - 24, 0)] / 100) - np.log(365 * 1440))
     vr_features(b, T, x, last)
     if a in THIN: settle_target(b, T, h, x)
     return pd.concat([x, EV.features(T, h)], axis=1)
@@ -72,7 +72,7 @@ t0 = time.time(); BARS, PROF, RAW = {}, {}, {}
 if EQ:
     for a, (s, m, _) in {**MAIN, **EXTRA}.items(): RAW[a] = L.load(s, m0=m, market="um"); BARS[a] = L.Bars(RAW[a]); PROF[a] = E.Profile(BARS[a])
 else:
-    for a in CR[:4]: BARS[a] = L.Bars(L.load(a))
+    for a in CR[:4]: BARS[a] = L.Bars(L.load(a, m0=os.environ.get("M0", "2023-01")))
     BARS["HYPE"] = L.Bars(L.load("HYPE", m0="2025-06", market="um")); DV = {c: dvol(c) for c in ("BTC", "ETH")}
 ASSETS = list({**MAIN, **EXTRA}) if EQ else CR; cls = lambda a: {**MAIN, **EXTRA}[a][2] if EQ else 0; warm = (15 if EQ else 45) * 86400; step = 900 if POT == "1h" else 1800
 P = dict(objective="regression", learning_rate=.03 if EQ else .04, num_leaves=15 if EQ else 31, min_data_in_leaf=600 if EQ else 400, feature_fraction=.5, bagging_fraction=.6 if EQ else .7, bagging_freq=1, lambda_l2=50 if EQ else 20, verbose=-1, num_threads=4)
@@ -126,6 +126,26 @@ def micro_features(a, T, x, cut):
     for k, v in f.items(): x[k] = np.asarray(v, "float32")
 
 
+def seasonal(X, y, h, step):
+    """how large is this window usually against the day before, at this minute of the week (26 weeks, 8 weeks, all coins together)
+    and at this time of day (last 20 days of the same type)? New York clock and UTC clock. Uses only windows that are over."""
+    t, i = X["_T"].to_numpy(), X["_i"].to_numpy(); o = np.array([off(a) for a in ASSETS])[i]; n = (t - o) // step; n0 = n.min(); N = int(n.max() - n0 + 1); A = len(ASSETS); Y = np.full((N, A), np.nan); Y[n - n0, i] = np.clip(y, -3, 3)
+    lev = np.nanmean(Y, 0); Yc = Y - lev; ym = np.nanmean(Yc, 1); tt = (np.arange(N) + n0) * step; loc = pd.to_datetime(tt, unit="s", utc=True).tz_convert("America/New_York"); os_ = (loc.tz_localize(None).tz_localize("UTC") - pd.to_datetime(tt, unit="s", utc=True)).total_seconds().to_numpy().astype("int64") // step
+    W, Q = 7 * 86400 // step, 86400 // step; li = np.arange(N) + os_; l0 = li.min(); back = np.full(li.max() - l0 + 1, -1); back[li - l0] = np.arange(N); f = {}
+    def at(v, k, ny):
+        j = np.arange(N) - k
+        if ny: q = li - k - l0; j = np.where(q >= 0, back[np.maximum(q, 0)], -1)
+        return np.where((j >= 0)[(...,) + (None,) * (v.ndim - 1)], v[np.maximum(j, 0)], np.nan)
+    for nme, ny in (("ny", True), ("utc", False)):
+        S = [at(ym, k * W, ny) for k in range(1, 53)]
+        for w in (8, 26, 52): f[f"se_w{w}_{nme}"] = np.nanmean(S[:w], 0)
+    So = [at(Yc, k * W, True) for k in range(1, 27)]; own = np.nanmean(So, 0)
+    we = (((li % W) * step // 60 + 3 * 1440) % 10080) >= 5 * 1440; dl = 1 if h < 1430 else 2       # day type by New York clock (1970-01-01 was a Thursday)
+    D = [at(np.where(np.isfinite(ym), ym, np.nan), k * Q, True) for k in range(dl, 29)]; T_ = [at(we.astype(float), k * Q, True) for k in range(dl, 29)]; same = [np.where(q == we, d, np.nan) for d, q in zip(D, T_)]; f["se_d28_ny"] = np.nanmean(same, 0)
+    for k, v in f.items(): X[k] = v[n - n0].astype("float32")
+    X["se_o26_ny"] = own[n - n0, i].astype("float32")
+
+
 HS = [int(q) for q in os.environ.get("ACC_H", ",".join(map(str, HS))).split(",")]
 VAR = json.loads(os.environ["ACC_VARIANTS"])          # {"name": {"last": 2, "cut": 45, "drop": "prefix"}}
 MIC = {a: Micro(a) for a in CR[:4] if os.path.exists(f"micro/{a}.parquet")} if any("cut" in v for v in VAR.values()) else {}; print("micro", {a: (q.n, str(pd.Timestamp(q.t0, unit="s"))[:10]) for a, q in MIC.items()}, f"{time.time()-t0:.0f}s", flush=True)
@@ -141,10 +161,11 @@ for h in HS:
             x["_main"] = (a in MAIN) if EQ else True; x["_i"] = i; X.append(x)
         X = pd.concat(X, ignore_index=True); r = X["_ret"].to_numpy(); t = X["_T"].to_numpy(); base = X["_base"].to_numpy(); mn = X["_main"].to_numpy(bool); w0 = np.where(mn, 1., .5)
         y = (X["_rvT"] - X["_base"]).to_numpy(); g = np.isfinite(y) & np.isfinite(r) & np.isfinite(X["dev2880" if EQ else "rv40320"].to_numpy()); emb = 60 * h + (7200 if EQ else 86400)
+        if v.get("seas"): seasonal(X, np.where(g, y, np.nan), h, 600 if EQ and h <= 30 else step)
         if "g0" not in res: res["g0"] = pd.DataFrame({"i": X["_i"], "t": t, "sref": np.exp(.5 * base) * np.sqrt(h)}); G0 = g.copy(); G0S = res["g0"]["sref"].to_numpy()
-        fe = fe0 + [c for c in X.columns if c.startswith(("m_", "mk_")) and not any(c.startswith(q) for q in v.get("drop", "").split(",") if q)]
+        fe = fe0 + [c for c in X.columns if c.startswith(("m_", "mk_", "se_")) and not any(c.startswith(q) for q in v.get("drop", "").split(",") if q)]
         for f0, f1 in FOLDS:
-            AL = G0 & g & (t < ts(f0) - emb); TE = G0 & mn & (t >= ts(f0)) & (t < ts(f1) - 60 * h); p = 0
+            AL = G0 & g & (t < ts(f0) - emb) & (t >= ts(v.get("tmin", "2015-01-01"))); TE = G0 & mn & (t >= ts(f0)) & (t < ts(f1) - 60 * h); p = 0
             for sd_ in range(int(v.get("seeds", 1))):
                 m = lgb.train({**P, "seed": sd_ + 1, **v.get("lgb", {})}, lgb.Dataset(X.loc[AL, fe], y[AL], weight=w0[AL]), int(nr * v.get("rounds", 1))); p = p + m.predict(X.loc[TE, fe]) / int(v.get("seeds", 1))
             l_ = .5 * (base[TE] + p + np.log(h)); c = cal(r[TE], l_); res.setdefault(nme, []).append(logp(r[TE], l_, c, G0S[TE])); D_ = t[TE] // 86400; res.setdefault("_d", {})[f0] = (D_, X["_i"].to_numpy()[TE])
