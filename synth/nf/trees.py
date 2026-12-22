@@ -18,6 +18,18 @@ class Forest:
         self.f, self.th, self.dt, self.l, self.r, self.v = pad(0, m, int, 0), pad(1, m, float, 0.), pad(2, m, int, 0), pad(3, m, int, -1), pad(4, m, int, -1), pad(5, L_, float, 0.)
         self.k = k; self.depth = m + 1
 
+    KEYS = (("f", "int16"), ("th", "float64"), ("dt", "int8"), ("l", "int16"), ("r", "int16"), ("v", "float64"))
+
+    def save(self, path):
+        np.savez_compressed(path, names=np.array(self.names), **{k: getattr(self, k).astype(t) for k, t in self.KEYS})
+
+    @classmethod
+    def load(cls, path):
+        """parsed arrays written by save(): much faster than reading the text model"""
+        z = np.load(path); o = cls.__new__(cls); o.names = [str(n) for n in z["names"]]
+        for k, _ in cls.KEYS: a = z[k]; setattr(o, k, a.astype(int) if a.dtype.kind == "i" else a)
+        o.k, m = o.f.shape; o.depth = m + 1; return o
+
     def predict_row(self, x):
         """x: dict feature -> value"""
         X = np.array([x.get(n, np.nan) for n in self.names], float); i = np.zeros(self.k, int); a = np.arange(self.k)

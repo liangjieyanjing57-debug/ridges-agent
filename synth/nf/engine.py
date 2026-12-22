@@ -17,26 +17,40 @@ LAST = 3
 # fat tails by itself, so a near-normal density (t with 30 degrees of freedom) at 0.8 of the estimated standard deviation is
 # sent instead of the best stand-alone (fat-tailed) one. Same value for every pot. Study: 2026-12-22 (exact replica of the scoring).
 WIDTH = float(os.environ.get("NF_WIDTH", "0.8"))
-QT = {n: np.load(os.path.join(HERE, f"q{n}.npy")) for n in (30, 4)}; QU = (np.arange(len(QT[30])) + .5) / len(QT[30])      # unit-variance quantiles
+QT = {30: np.load(os.path.join(HERE, "q30.npy"))}; QU = (np.arange(len(QT[30])) + .5) / len(QT[30])      # unit-variance quantiles
 CLS = {"XAU": 2, "SP500": 1, "NVDAX": 0, "GOOGLX": 0, "TSLAX": 0, "AAPLX": 0, "WTIOIL": 3, "SPCX": 0}
 CR = ["BTC", "ETH", "SOL", "XRP", "HYPE"]; HS = {"1h": [5, 15, 30, 60], "24h_crypto": [5, 30, 180, 1440], "24h_eq": [5, 30, 180, 1440]}
+# Windows that contain a scheduled US release: the honest size seen at past releases (2023-2026) instead of 0.8.
+# minutes from T to the release (rounded to 15) -> {horizon: multiple of the expected size}
+RELEASE = {
+    "1h": {"CPI": {0: {5: 1.05, 15: 1.8, 30: 1.8, 60: 1.4}, 15: {15: 2.5, 30: 2.2, 60: 1.9}, 30: {30: 1.9, 60: 1.9}, 45: {60: 1.7}, 60: {60: 1.5}},
+           "NFP": {0: {5: 1.0, 15: 1.3, 30: 1.3, 60: 1.0}, 15: {15: 1.85, 30: 1.65, 60: 1.4}, 30: {30: 1.4, 60: 1.4}, 45: {60: 1.3}, 60: {60: 1.25}},
+           "FOMC": {-30: {5: 1.2, 15: 1.6, 30: 1.4, 60: 1.3}, 0: {5: 1.5, 15: 2.0, 30: 1.7, 60: 1.7}, 15: {15: 1.7, 30: 1.7, 60: 1.65}, 30: {30: 1.5, 60: 1.4}, 45: {60: 1.3}, 60: {60: 1.2}},
+           "PCE": {0: {5: 1.2, 15: 1.2, 30: 1.1, 60: 1.0}, 15: {15: 1.15, 30: 1.25, 60: 1.15}, 30: {30: 1.0, 60: 1.1}, 45: {60: 1.05}}},
+    "24h": {"CPI": {30: {30: 1.9, 180: 1.4}, 90: {180: 1.35}, 150: {180: 1.3}}, "NFP": {30: {30: 1.4, 180: 1.0}, 90: {180: 1.0}, 150: {180: 1.0}},
+            "FOMC": {0: {5: 2.3, 30: 1.55, 180: 1.6}, 60: {180: 1.5}, 120: {180: 1.15}, 180: {180: 1.2}}, "PCE": {30: {30: 1.25, 180: 1.1}, 90: {180: 1.1}, 150: {180: 1.1}}}}
+RELEASES = {"CPI": EV._u(EV.CPI, "08:30"), "NFP": EV._u(EV.NFP, "08:30"), "FOMC": EV.FED, "PCE": EV._u(["2026-12-23"], "08:30")}
 TICK = {"BTC": .01, "ETH": .01, "SOL": .01, "XRP": .0001, "HYPE": .001}
 _M, _H = {}, {}
+
+
+def rd(f):
+    """a model file: parsed arrays (.npz) when present, else the LightGBM text file"""
+    z = f[:-4] + ".npz"; return Forest.load(z) if os.path.exists(z) else Forest(open(f).read())
 
 
 def model(pot, root=None):
     if pot not in _M:
         d = os.path.join(root or os.path.join(HERE, "models"), f"m_{pot}"); meta = json.load(open(f"{d}/meta.json")); out = {}
-        rd = lambda f: Forest(open(f"{d}/{f}").read())
-        for h, v in meta.items(): out[int(h)] = dict(v, ms=[rd(f"h{h}_{i}.txt") for i in range(v["n"])], mb=rd(f"h{h}_b.txt") if v["booster"] else None)
+        for h, v in meta.items(): out[int(h)] = dict(v, ms=[rd(f"{d}/h{h}_{i}.txt") for i in range(v["n"])], mb=rd(f"{d}/h{h}_b.txt") if v["booster"] else None)
         _M[pot] = out
     return _M[pot]
 
 
 def thin_model(root=None):
     if not _H:
-        d = os.path.join(root or os.path.join(HERE, "models"), "hl"); rd = lambda f: Forest(open(f"{d}/{f}").read())
-        _H.update(meta=json.load(open(f"{d}/meta.json")), p={h: rd(f"p{h}.txt") for h in (5, 30, 180)}, s=rd("s5.txt"))
+        d = os.path.join(root or os.path.join(HERE, "models"), "hl")
+        _H.update(meta=json.load(open(f"{d}/meta.json")), p={h: rd(f"{d}/p{h}.txt") for h in (5, 30, 180)}, s=rd(f"{d}/s5.txt"))
     return _H
 
 
@@ -74,6 +88,17 @@ def scales(pot, asset, T, bars, prof=None, btc=None, dvol=None, root=None):
     return out
 
 
+def widths(pot, T, hs):
+    """width sent at each horizon: 0.8 of the expected size, or the usual size at a release when one falls into the window"""
+    w = {h: WIDTH for h in hs}
+    for n, E_ in RELEASES.items():
+        i = np.searchsorted(E_, T - 2700)
+        for e in E_[i:i + 2]:
+            for h, f in RELEASE["1h" if pot == "1h" else "24h"][n].get(int(round((e - T) / 900.0)) * 15, {}).items():
+                if h in w: w[h] = max(f, w[h] if w[h] != WIDTH else 0)
+    return w
+
+
 def tick_of(asset, p):
     return TICK.get(asset) or 10.0 ** (np.floor(np.log10(p)) - 4)      # Hyperliquid: five significant figures
 
@@ -81,7 +106,7 @@ def tick_of(asset, p):
 def paths(p0, sc, ti, tl, seed, tick, width=None, nu=30):
     """price paths (1000, steps + 1): ranks of a Gaussian random walk mapped to exact quantiles of the sent density at every
     step; log sd and the unchanged-price probability are interpolated in log time between the scored horizons"""
-    n = 1000; k = tl // ti; hs = np.array(sorted(sc), float); lsd = np.maximum.accumulate(np.array([sc[int(h)][0] for h in hs])) + np.log(WIDTH if width is None else width)
+    n = 1000; k = tl // ti; hs = np.array(sorted(sc), float); lsd = np.maximum.accumulate(np.array([sc[int(h)][0] + np.log(WIDTH if width is None else width[int(h)] if isinstance(width, dict) else width) for h in hs]))
     t = np.arange(1, k + 1) * ti / 60.0; s = np.where(t < hs[0], lsd[0] + .5 * np.log(t / hs[0]), np.interp(np.log(t), np.log(hs), lsd))
     s = np.where(t > hs[-1], lsd[-1] + .5 * np.log(t / hs[-1]), s); sd = np.exp(s); var = np.diff(sd ** 2, prepend=0); var = np.maximum(var, 1e-6 * sd ** 2)
     w = np.cumsum(np.random.default_rng(seed).standard_normal((n, k)) * np.sqrt(var), axis=1); u = (np.argsort(np.argsort(w, axis=0), axis=0) + .5) / n
@@ -95,4 +120,4 @@ def forecast(pot, asset, T, p0, bars, prof=None, btc=None, dvol=None, root=None)
     sc = scales(pot, asset, T, bars, prof, btc, dvol, root)
     if not all(np.isfinite(v[0]) and -14 < v[0] < 0 and 0 <= v[2] <= 1 for v in sc.values()): raise ValueError(f"implausible scale {sc}")
     ti, tl = (60, 3600) if pot == "1h" else (300, 86400)
-    return paths(p0, sc, ti, tl, (T + sum(map(ord, asset))) % 2**31, tick_of(asset, p0)), sc
+    return paths(p0, sc, ti, tl, (T + sum(map(ord, asset))) % 2**31, tick_of(asset, p0), widths(pot, T, sorted(sc))), sc
