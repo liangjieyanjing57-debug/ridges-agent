@@ -130,6 +130,24 @@ def micro_features(a, T, x, cut, hype=False):
     for k, v in f.items(): x[k] = np.asarray(v, "float32")
 
 
+class _Q: pass
+
+
+def activity(a, T, x, last):
+    """number of trades and traded value of the last minutes against what is usual in the same market state (28 days)"""
+    if a not in ACT:
+        d = RAW[a]; out = {}
+        for n, v in (("tr", d["trades"].to_numpy(float)), ("vo", d["volume"].to_numpy(float) * d["close"].to_numpy(float))):
+            q = _Q(); q.t0, q.n, q.r = int(d["t"].iloc[0]), len(d), np.sqrt(v + .2 if n == "tr" else v + 100.); c = np.concatenate([[0.], np.cumsum(q.r ** 2)]); out[n] = (E.Profile(q), c)
+        ACT[a] = out
+    b = BARS[a]; e = b.idx(T) - last
+    for n, (p, c) in ACT[a].items():
+        for k in (5, 15, 60, 240): x[f"ac_{n}{k}"] = np.clip(np.log(b.win(c, e - k + 1, e)) - np.log(p.window(T, -last - k + 1, -last)), -6, 6).astype("float32")
+
+
+ACT = {}
+
+
 def seasonal(X, y, h, step, lag=1):
     """how large is this window usually against the day before, at this minute of the week (26 weeks, 8 weeks, all coins together)
     and at this time of day (last 20 days of the same type)? New York clock and UTC clock. Uses only windows that are over."""
@@ -163,6 +181,7 @@ for h in HS:
         for i, a in enumerate(ASSETS):
             b = BARS[a]; st = 600 if EQ and h <= 30 else step; T = np.arange(((b.t0 + warm) // st + 1) * st + off(a), min(b.t0 + 60 * (b.n - 1), V2 - 60 * h), st)
             x = build(a, b, PROF.get(a), T, h, cls(a), i, v.get("last", 3))
+            if v.get("act"): activity(a, T, x, v.get("last", 3))
             if "cut" in v: micro_features(a, T, x, v["cut"], bool(v.get("hype")))
             x["_main"] = (a in MAIN) if EQ else True; x["_i"] = i; X.append(x)
         X = pd.concat(X, ignore_index=True); r = X["_ret"].to_numpy(); t = X["_T"].to_numpy(); base = X["_base"].to_numpy(); mn = X["_main"].to_numpy(bool); w0 = np.where(mn, 1., .5)
@@ -175,7 +194,7 @@ for h in HS:
         g = np.isfinite(y) & np.isfinite(r) & np.isfinite(X["dev2880" if EQ else "rv40320"].to_numpy()); emb = 60 * h + (7200 if EQ else 86400)
         if v.get("seas"): seasonal(X, np.where(g, y, np.nan), h, 600 if EQ and h <= 30 else step, int(v.get("slag", 1)))
         if "g0" not in res: res["g0"] = pd.DataFrame({"i": X["_i"], "t": t, "sref": np.exp(.5 * base) * np.sqrt(h)}); G0 = g.copy(); G0S = res["g0"]["sref"].to_numpy()
-        fe = fe0 + [c for c in X.columns if c.startswith(("m_", "mk_", "se_")) and not any(c.startswith(q) for q in v.get("drop", "").split(",") if q)]
+        fe = fe0 + [c for c in X.columns if c.startswith(("m_", "mk_", "se_", "ac_")) and not any(c.startswith(q) for q in v.get("drop", "").split(",") if q)]
         for f0, f1 in FOLDS:
             AL = G0 & g & (t < ts(f0) - emb) & (t >= ts(v.get("tmin", "2015-01-01"))) & (X["_i"].to_numpy() < int(v.get("assets", 999))); w0 = np.where(mn, 1., np.where(X["_i"].to_numpy() < 18, .5, v.get("wmore", .5))); TE = G0 & mn & (t >= ts(f0)) & (t < ts(f1) - 60 * h); p = 0
             for sd_ in range(int(v.get("seeds", 1))):
