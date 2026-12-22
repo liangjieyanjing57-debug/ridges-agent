@@ -5,13 +5,16 @@ forecast(pot, asset, T, bars, prof, btc, dvol, p0) -> array (1000, steps + 1) of
 (clib / elib / events). Inputs end at the candle opening three minutes before T (last = 3)."""
 import json, os, sys
 import numpy as np, pandas as pd
-from scipy import stats
 HERE = os.path.dirname(os.path.abspath(__file__))
 for p in (HERE, os.path.join(HERE, "..", "lab")):
     if p not in sys.path: sys.path.insert(0, p)
 import clib as L, elib as E, events as EV
 from trees import Forest
 LAST = 3
+# Shape of what is sent. The trees give our estimate of the scale; the payment rule rewards what a forecast adds to a blend of
+# ~200 others, and the blend builds fat tails by itself, so a near-normal density (t with 30 degrees of freedom) at 0.8 of the
+# estimated standard deviation is sent instead of the best stand-alone (fat-tailed) density. Study: 2026-12-22, December blocks.
+WIDTH = float(os.environ.get("NF_WIDTH", "0.8")); Z = np.load(os.path.join(HERE, "z30.npy"))
 CLS = {"XAU": 2, "SP500": 1, "NVDAX": 0, "GOOGLX": 0, "TSLAX": 0, "AAPLX": 0, "WTIOIL": 3, "SPCX": 0}
 CR = ["BTC", "ETH", "SOL", "XRP", "HYPE"]; HS = {"1h": [5, 15, 30, 60], "24h_crypto": [5, 30, 180, 1440], "24h_eq": [5, 30, 180, 1440]}
 _M = {}
@@ -50,17 +53,14 @@ def scales(pot, asset, T, bars, prof=None, btc=None, dvol=None, root=None):
     return out
 
 
-def paths(sc, ti, tl, seed, n=1000):
-    """log-return paths (n, steps+1): Gaussian random walk ranks mapped to the forecast quantiles at every step; log sd and 1/nu
-    are interpolated in log time between the scored horizons, and variance is linear in time inside the first one"""
-    k = tl // ti; hs = np.array(sorted(sc), float); lsd = np.array([sc[int(h)][0] for h in hs]); inu = np.array([1 / sc[int(h)][1] for h in hs])
-    lsd = np.maximum.accumulate(lsd); t = np.arange(1, k + 1) * ti / 60.0
-    s = np.where(t < hs[0], lsd[0] + .5 * np.log(t / hs[0]), np.interp(np.log(t), np.log(hs), lsd)); nu = 1 / np.interp(np.log(t), np.log(hs), inu)
+def paths(sc, ti, tl, seed, width=None):
+    """log-return paths (1000, steps+1): ranks of a Gaussian random walk mapped to exact quantiles of the sent density at every
+    step; log sd is interpolated in log time between the scored horizons"""
+    n = len(Z); k = tl // ti; hs = np.array(sorted(sc), float); lsd = np.maximum.accumulate(np.array([sc[int(h)][0] for h in hs])) + np.log(WIDTH if width is None else width)
+    t = np.arange(1, k + 1) * ti / 60.0; s = np.where(t < hs[0], lsd[0] + .5 * np.log(t / hs[0]), np.interp(np.log(t), np.log(hs), lsd))
     s = np.where(t > hs[-1], lsd[-1] + .5 * np.log(t / hs[-1]), s); var = np.diff(np.exp(2 * s), prepend=0); var = np.maximum(var, 1e-6 * np.exp(2 * s))
-    w = np.cumsum(np.random.default_rng(seed).standard_normal((n, k)) * np.sqrt(var), axis=1); g = (np.arange(n) + .5) / n; out = np.zeros((n, k + 1))
-    r = np.argsort(np.argsort(w, axis=0), axis=0)
-    for j in range(k): out[:, j + 1] = (stats.t.ppf(g, nu[j]) * np.exp(s[j]) * np.sqrt((nu[j] - 2) / nu[j]))[r[:, j]]
-    return out
+    w = np.cumsum(np.random.default_rng(seed).standard_normal((n, k)) * np.sqrt(var), axis=1); r = np.argsort(np.argsort(w, axis=0), axis=0)
+    return np.column_stack([np.zeros(n), Z[r] * np.exp(s)])
 
 
 def forecast(pot, asset, T, p0, bars, prof=None, btc=None, dvol=None, root=None):

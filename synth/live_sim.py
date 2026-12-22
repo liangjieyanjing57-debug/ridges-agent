@@ -170,9 +170,34 @@ def _iv_setup():
         print(f"ivsig setup failed: {type(e).__name__}: {e}", flush=True)
 
 
+_nf_mod = None
+
+
+def _nf_paths(asset, start_time, time_increment, time_length):
+    """New model (synth/miner/nf, 2026-12-22). Any problem raises and the caller falls back to the previous model."""
+    global _nf_mod
+    if _nf_mod is None:
+        sp = importlib.util.spec_from_file_location("nf_live", HERE / "nf" / "live.py")
+        m = importlib.util.module_from_spec(sp)
+        sp.loader.exec_module(m)
+        _nf_mod = m
+    T = int(pd.Timestamp(start_time).timestamp())
+    px, sc = _nf_mod.forecast(asset, T, time_length)
+    if px.shape != (1000, time_length // time_increment + 1) or not np.isfinite(px).all() or (px <= 0).any():
+        raise ValueError(f"bad paths {px.shape}")
+    with open(CACHE_DIR / "nf_scales.csv", "a") as f:
+        f.write(f"{int(time.time())},{asset},{T},{time_length}," + ",".join(f"{h}:{v[0]:.4f}" for h, v in sorted(sc.items())) + "\n")
+    return px
+
+
 def generate_simulations(asset="BTC", start_time: str = "", time_increment=300, time_length=86400, num_simulations=1):
     if start_time == "":
         raise ValueError("Start time must be provided.")
+    if num_simulations == 1000 and (time_length, time_increment) in ((86400, 300), (3600, 60)) and os.environ.get("NF_OFF") != "1":
+        try:
+            return convert_prices_to_time_format(_nf_paths(asset, start_time, time_increment, time_length).tolist(), start_time, time_increment)
+        except Exception as e:
+            print(f"NF_FAIL {asset} {time_length}: {e!r}"[:300] + " -> previous model", flush=True)
     if time_length in (86400, 3600):
         _iv_setup()
     days = int(getattr(model, "CONTEXT_DAYS", 10))

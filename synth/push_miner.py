@@ -31,7 +31,7 @@ VALIDATOR = "5Gy7xTzDwXYw4JV1TUUUt28PwUTQ95HBCYFJMwkaDmnbQUJ5"
 A1H = ["BTC", "ETH", "SOL", "XRP", "HYPE"]
 A24 = ["BTC", "ETH", "SOL", "XRP", "HYPE", "XAU", "SP500", "NVDAX", "GOOGLX", "TSLAX", "AAPLX", "WTIOIL", "SPCX"]
 COMP = {"1h": dict(ti=60, tl=3600, window=120, lead=110),
-        "24h": dict(ti=300, tl=86400, window=240, lead=225)}
+        "24h": dict(ti=300, tl=86400, window=240, lead=110)}
 LOG_DIR = Path(os.environ.get("SN50_PUSH_LOG", Path.home() / "synth_push"))
 LOG_DIR.mkdir(parents=True, exist_ok=True)
 SESSION = requests.Session()
