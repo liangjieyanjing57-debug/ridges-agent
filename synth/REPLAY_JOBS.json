@@ -1,32 +1,47 @@
 [
  {
   "pot": "1h",
+  "block": "2026-12-07T12:00:00Z",
+  "variants": "fc-v3g"
+ },
+ {
+  "pot": "1h",
+  "block": "2026-12-09T00:00:00Z",
+  "variants": "fc-v3g"
+ },
+ {
+  "pot": "1h",
   "block": "2026-12-09T12:00:00Z",
-  "variants": "fc-v3f"
+  "variants": "fc-v3g"
  },
  {
   "pot": "1h",
   "block": "2026-12-11T12:00:00Z",
-  "variants": "fc-v3f"
+  "variants": "fc-v3g"
  },
  {
   "pot": "1h",
   "block": "2026-12-12T12:00:00Z",
-  "variants": "fc-v3f"
+  "variants": "fc-v3g"
  },
  {
   "pot": "1h",
   "block": "2026-12-13T00:00:00Z",
-  "variants": "fc-v3f"
+  "variants": "fc-v3g"
+ },
+ {
+  "pot": "1h",
+  "block": "2026-12-14T00:00:00Z",
+  "variants": "fc-v3g"
  },
  {
   "pot": "1h",
   "block": "2026-12-14T12:00:00Z",
-  "variants": "fc-v3f"
+  "variants": "fc-v3g"
  },
  {
   "pot": "1h",
   "block": "2026-12-16T12:00:00Z",
-  "variants": "fc-v3f"
+  "variants": "fc-v3g"
  }
 ]
