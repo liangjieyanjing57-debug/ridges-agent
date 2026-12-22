@@ -12,6 +12,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       jobs: ${{ steps.p.outputs.jobs }}
+      branch: ${{ steps.p.outputs.branch }}
     steps:
       - uses: actions/checkout@v4
         with: {persist-credentials: false}
@@ -23,6 +24,7 @@ jobs:
           A = "BTC ETH SOL XRP HYPE XAU SP500 NVDAX GOOGLX TSLAX AAPLX WTIOIL SPCX".split()
           only = (e.get("ASSETS") or "").split(",") if e.get("ASSETS") else A
           print("jobs=" + json.dumps([{"comp": c, "asset": a, "day": d, "hours": e.get("HOURS", "0-23"), "check": e.get("CHECK", "0")} for d in e["DAY"].split(",") for c in e.get("COMPS", "1h,24h").split(",") for a in (A[:5] if c == "1h" else A) if a in only]))
+          print("branch=" + e.get("BRANCH", "raw-counts"))
           PY
   raw:
     needs: plan
@@ -45,7 +47,7 @@ jobs:
           path: rawout
           if-no-files-found: ignore
   merge:
-    needs: raw
+    needs: [plan, raw]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -55,6 +57,7 @@ jobs:
         with: {python-version: "3.12"}
       - env:
           TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BR: ${{ needs.plan.outputs.branch }}
         run: |
           pip install -q pandas pyarrow
           python - <<'PY'
@@ -65,4 +68,4 @@ jobs:
           os.makedirs("out", exist_ok=True)
           for (day, comp), v in G.items(): d = pd.concat(v, ignore_index=True); d.to_parquet(f"out/{day}_{comp}.parquet", index=False, compression="zstd"); print(day, comp, len(d), sorted(d.asset.unique()))
           PY
-          cd out && git init -q -b raw-counts && git config user.email "actions@github.com" && git config user.name "raw-counts" && git add -A && git commit -qm "binned counts from the public raw forecasts" && git push -qf "https://x-access-token:${TOKEN}@github.com/${{ github.repository }}" raw-counts
+          cd out && git init -q -b ${BR:-raw-counts} && git config user.email "actions@github.com" && git config user.name "raw-counts" && git add -A && git commit -qm "binned counts from the public raw forecasts" && git push -qf "https://x-access-token:${TOKEN}@github.com/${{ github.repository }}" ${BR:-raw-counts}

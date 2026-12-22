@@ -27,7 +27,7 @@ for h in range(H0, H1 + 1):
     md = pf.metadata; k0 = len(rows); used = 0
     if h == H0: print("size MB", round(f.size() / 1e6, 1), "rows", md.num_rows, "row groups", md.num_row_groups, "columns", pf.schema_arrow.names, flush=True)
     for g in range(md.num_row_groups):
-        m = pf.read_row_group(g, columns=["uid", "hotkey", "start_time", "counted", "format_validation"]).to_pandas(); T = m.start_time.map({x: sec(x) for x in m.start_time.unique()}).to_numpy(); ok = np.isin(T, want) & m.counted.astype(bool).to_numpy()
+        m = pf.read_row_group(g, columns=["uid", "hotkey", "start_time", "counted", "format_validation", "arrival_ts_ns"]).to_pandas(); T = m.start_time.map({x: sec(x) for x in m.start_time.unique()}).to_numpy(); ok = np.isin(T, want) & m.counted.astype(bool).to_numpy()
         if not ok.any(): continue
         used += 1; body = pf.read_row_group(g, columns=["body"]).column("body")
         for i in np.flatnonzero(ok):
@@ -36,10 +36,10 @@ for h in range(H0, H1 + 1):
             try: n, c = parse(body[int(i)].as_py(), s)
             except Exception as e: continue                      # format-invalid sends are misses, they have no counts
             if n < 1000 or m.format_validation.iloc[i] not in ("CORRECT", "ok", "OK", True, None, "correct", "valid"): bad = m.format_validation.iloc[i]; 
-            rows.append((COMP, ASSET, int(T[i]), pd.Timestamp(int(T[i]), unit="s").strftime("%Y-%m-%dT%H:%M:%SZ"), int(m.uid.iloc[i]), m.hotkey.iloc[i], n, s, str(m.format_validation.iloc[i]))); cnt.append(c)
+            rows.append((COMP, ASSET, int(T[i]), pd.Timestamp(int(T[i]), unit="s").strftime("%Y-%m-%dT%H:%M:%SZ"), int(m.uid.iloc[i]), m.hotkey.iloc[i], n, s, str(m.format_validation.iloc[i]), round(int(T[i]) - int(m.arrival_ts_ns.iloc[i]) / 1e9, 2))); cnt.append(c)
     print(f"hour {h:02d}: {len(rows) - k0} forecasts, row groups {used}/{md.num_row_groups}, {time.time() - t0:.0f}s", flush=True)
 if not rows: print("nothing"); sys.exit(0)
-o = pd.DataFrame(rows, columns=["competition", "asset", "start_time", "start_utc", "uid", "hotkey", "n", "sigma", "fv"]); print("format:", o.fv.value_counts().to_dict(), "n<1000:", int((o.n < 1000).sum())); C = np.stack(cnt).reshape(len(cnt), 128); cols = [f"h{x}_b{b:02d}" for x in HS for b in range(32)]
+o = pd.DataFrame(rows, columns=["competition", "asset", "start_time", "start_utc", "uid", "hotkey", "n", "sigma", "fv", "lead"]); print("format:", o.fv.value_counts().to_dict(), "n<1000:", int((o.n < 1000).sum())); C = np.stack(cnt).reshape(len(cnt), 128); cols = [f"h{x}_b{b:02d}" for x in HS for b in range(32)]
 o = pd.concat([o, pd.DataFrame(C, columns=cols)], axis=1).drop_duplicates(["asset", "start_time", "hotkey"]).sort_values(["asset", "start_time", "uid"]).reset_index(drop=True); os.makedirs("rawout", exist_ok=True)
 if os.environ.get("CHECK") == "1":
     q = pd.read_parquet(io.BytesIO(urllib.request.urlopen(B + f"bx_pot_credit/binned/competition={COMP}/date={DAY}/counts.parquet", timeout=300).read())); q = q[(q.asset.astype(str) == ASSET)]; q["start_time"] = q.start_time.astype("int64"); q = q[q.start_time.isin(o.start_time.unique())]; j = o.merge(q, on=["start_time", "hotkey"], suffixes=("", "_q"), how="outer", indicator=True); print("against the daily file:", j._merge.value_counts().to_dict(), "same sigma", bool(np.allclose(j.sigma[j._merge == "both"], j.sigma_q[j._merge == "both"]))); b = j[j._merge == "both"]; e = np.abs(b[cols].to_numpy(float) - b[[c + "_q" for c in cols]].to_numpy(float)); print("rows with any different count:", int((e.sum(1) > 0).sum()), "of", len(b), "largest difference", e.max()); print("only here:", j[j._merge == "left_only"][["uid", "fv", "n"]].drop_duplicates().head(8).to_dict("records"))
