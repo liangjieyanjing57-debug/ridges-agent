@@ -1,1 +1,1 @@
-LAB_POTS="24h_eq 24h_crypto"
+LAB_POTS="1h 24h_crypto 24h_eq"
