@@ -1,0 +1,60 @@
+# Accuracy tests on public price data only (no scoring code, no secrets). Jobs are listed in synth/ACC_JOBS.json.
+name: synth-acc
+on:
+  push:
+    branches: [main]
+    paths: [synth/ACC_JOBS.json]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      m: ${{ steps.p.outputs.m }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: p
+        run: echo "m=$(python3 -c 'import json;j=json.load(open("synth/ACC_JOBS.json"));print(json.dumps([{"name":q["name"],"env":json.dumps(q["env"]),"pot":q["env"]["POT"],"micro":q.get("micro","0")} for q in j]))')" >> "$GITHUB_OUTPUT"
+  run:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJson(needs.plan.outputs.m) }}
+    name: acc (${{ matrix.name }})
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q numpy pandas pyarrow scipy scikit-learn lightgbm requests
+      - uses: actions/cache/restore@v4
+        with:
+          path: labdata
+          key: labdata-${{ matrix.pot }}-none
+          restore-keys: |
+            labdata-${{ matrix.pot }}-
+            labdata-
+      - name: second bars
+        if: matrix.micro != '0'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          rid=$(gh run list -R ${{ github.repository }} -w synth-micro.yml -s success -L 1 --json databaseId -q '.[0].databaseId')
+          mkdir -p micro && gh run download "$rid" -R ${{ github.repository }} -D dl && find dl -name '*.parquet' -exec mv {} micro/ \; && ls -la micro
+      - name: run
+        env:
+          JOB_ENV: ${{ matrix.env }}
+        run: |
+          python3 - <<'PY' > job_env.sh
+          import json, os, shlex
+          for k, v in json.loads(os.environ["JOB_ENV"]).items(): print(f"export {k}={shlex.quote(v if isinstance(v, str) else json.dumps(v))}")
+          PY
+          . ./job_env.sh; mkdir -p labdata; python -u "synth/lab/${SCRIPT:-acc.py}"

@@ -1,0 +1,83 @@
+[
+ {
+  "name": "1h h5",
+  "micro": "1",
+  "env": {
+   "POT": "1h",
+   "ACC_H": "5",
+   "ACC_VARIANTS": "{\"last3\": {\"last\": 3}, \"last2\": {\"last\": 2}, \"last3+micro120\": {\"last\": 3, \"cut\": 120}, \"last2+micro60\": {\"last\": 2, \"cut\": 60}, \"last2+micro45\": {\"last\": 2, \"cut\": 45}, \"last2+micro30\": {\"last\": 2, \"cut\": 30}, \"last2+micro45 own only\": {\"last\": 2, \"cut\": 45, \"drop\": \"mk_\"}}"
+  }
+ },
+ {
+  "name": "1h h15",
+  "micro": "1",
+  "env": {
+   "POT": "1h",
+   "ACC_H": "15",
+   "ACC_VARIANTS": "{\"last3\": {\"last\": 3}, \"last2\": {\"last\": 2}, \"last3+micro120\": {\"last\": 3, \"cut\": 120}, \"last2+micro60\": {\"last\": 2, \"cut\": 60}, \"last2+micro45\": {\"last\": 2, \"cut\": 45}, \"last2+micro30\": {\"last\": 2, \"cut\": 30}, \"last2+micro45 own only\": {\"last\": 2, \"cut\": 45, \"drop\": \"mk_\"}}"
+  }
+ },
+ {
+  "name": "1h h30",
+  "micro": "1",
+  "env": {
+   "POT": "1h",
+   "ACC_H": "30",
+   "ACC_VARIANTS": "{\"last3\": {\"last\": 3}, \"last2\": {\"last\": 2}, \"last3+micro120\": {\"last\": 3, \"cut\": 120}, \"last2+micro60\": {\"last\": 2, \"cut\": 60}, \"last2+micro45\": {\"last\": 2, \"cut\": 45}, \"last2+micro30\": {\"last\": 2, \"cut\": 30}, \"last2+micro45 own only\": {\"last\": 2, \"cut\": 45, \"drop\": \"mk_\"}}"
+  }
+ },
+ {
+  "name": "1h h60",
+  "micro": "1",
+  "env": {
+   "POT": "1h",
+   "ACC_H": "60",
+   "ACC_VARIANTS": "{\"last3\": {\"last\": 3}, \"last2\": {\"last\": 2}, \"last3+micro120\": {\"last\": 3, \"cut\": 120}, \"last2+micro60\": {\"last\": 2, \"cut\": 60}, \"last2+micro45\": {\"last\": 2, \"cut\": 45}, \"last2+micro30\": {\"last\": 2, \"cut\": 30}, \"last2+micro45 own only\": {\"last\": 2, \"cut\": 45, \"drop\": \"mk_\"}}"
+  }
+ },
+ {
+  "name": "24h_crypto h5",
+  "micro": "1",
+  "env": {
+   "POT": "24h_crypto",
+   "ACC_H": "5",
+   "ACC_VARIANTS": "{\"last3\": {\"last\": 3}, \"last2\": {\"last\": 2}, \"last3+micro120\": {\"last\": 3, \"cut\": 120}, \"last2+micro60\": {\"last\": 2, \"cut\": 60}, \"last2+micro45\": {\"last\": 2, \"cut\": 45}, \"last2+micro30\": {\"last\": 2, \"cut\": 30}, \"last2+micro45 own only\": {\"last\": 2, \"cut\": 45, \"drop\": \"mk_\"}}"
+  }
+ },
+ {
+  "name": "24h_crypto h30",
+  "micro": "1",
+  "env": {
+   "POT": "24h_crypto",
+   "ACC_H": "30",
+   "ACC_VARIANTS": "{\"last3\": {\"last\": 3}, \"last2\": {\"last\": 2}, \"last3+micro120\": {\"last\": 3, \"cut\": 120}, \"last2+micro60\": {\"last\": 2, \"cut\": 60}, \"last2+micro45\": {\"last\": 2, \"cut\": 45}, \"last2+micro30\": {\"last\": 2, \"cut\": 30}, \"last2+micro45 own only\": {\"last\": 2, \"cut\": 45, \"drop\": \"mk_\"}}"
+  }
+ },
+ {
+  "name": "24h_crypto h180",
+  "micro": "1",
+  "env": {
+   "POT": "24h_crypto",
+   "ACC_H": "180",
+   "ACC_VARIANTS": "{\"last3\": {\"last\": 3}, \"last2\": {\"last\": 2}, \"last3+micro120\": {\"last\": 3, \"cut\": 120}, \"last2+micro60\": {\"last\": 2, \"cut\": 60}, \"last2+micro45\": {\"last\": 2, \"cut\": 45}, \"last2+micro30\": {\"last\": 2, \"cut\": 30}, \"last2+micro45 own only\": {\"last\": 2, \"cut\": 45, \"drop\": \"mk_\"}}"
+  }
+ },
+ {
+  "name": "24h_crypto h1440",
+  "micro": "1",
+  "env": {
+   "POT": "24h_crypto",
+   "ACC_H": "1440",
+   "ACC_VARIANTS": "{\"last3\": {\"last\": 3}, \"last2\": {\"last\": 2}, \"last3+micro120\": {\"last\": 3, \"cut\": 120}, \"last2+micro60\": {\"last\": 2, \"cut\": 60}, \"last2+micro45\": {\"last\": 2, \"cut\": 45}, \"last2+micro30\": {\"last\": 2, \"cut\": 30}, \"last2+micro45 own only\": {\"last\": 2, \"cut\": 45, \"drop\": \"mk_\"}}"
+  }
+ },
+ {
+  "name": "24h_eq fresh",
+  "micro": "0",
+  "env": {
+   "POT": "24h_eq",
+   "ACC_H": "5,30,180",
+   "ACC_VARIANTS": "{\"last3\": {\"last\": 3}, \"last2\": {\"last\": 2}}"
+  }
+ }
+]
