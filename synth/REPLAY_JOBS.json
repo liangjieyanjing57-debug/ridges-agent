@@ -1,52 +1,52 @@
 [
  {
-  "pot": "24h_crypto",
+  "pot": "24h_eq",
+  "block": "2026-12-14T00:00:00Z",
+  "variants": "fc-v4x"
+ },
+ {
+  "pot": "24h_eq",
   "block": "2026-12-14T12:00:00Z",
   "variants": "fc-v4x"
  },
  {
-  "pot": "24h_crypto",
+  "pot": "24h_eq",
   "block": "2026-12-15T00:00:00Z",
   "variants": "fc-v4x"
  },
  {
-  "pot": "24h_crypto",
+  "pot": "24h_eq",
   "block": "2026-12-15T12:00:00Z",
   "variants": "fc-v4x"
  },
  {
-  "pot": "24h_crypto",
+  "pot": "24h_eq",
   "block": "2026-12-16T00:00:00Z",
   "variants": "fc-v4x"
  },
  {
-  "pot": "24h_crypto",
+  "pot": "24h_eq",
   "block": "2026-12-17T00:00:00Z",
   "variants": "fc-v4x"
  },
  {
-  "pot": "24h_crypto",
+  "pot": "24h_eq",
   "block": "2026-12-17T12:00:00Z",
   "variants": "fc-v4x"
  },
  {
-  "pot": "24h_crypto",
-  "block": "2026-12-18T00:00:00Z",
-  "variants": "fc-v4x"
- },
- {
-  "pot": "24h_crypto",
+  "pot": "24h_eq",
   "block": "2026-12-18T12:00:00Z",
   "variants": "fc-v4x"
  },
  {
-  "pot": "24h_crypto",
-  "block": "2026-12-20T00:00:00Z",
+  "pot": "24h_eq",
+  "block": "2026-12-19T00:00:00Z",
   "variants": "fc-v4x"
  },
  {
-  "pot": "24h_crypto",
-  "block": "2026-12-20T12:00:00Z",
+  "pot": "24h_eq",
+  "block": "2026-12-20T00:00:00Z",
   "variants": "fc-v4x"
  }
 ]
