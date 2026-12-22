@@ -17,7 +17,7 @@ jobs:
         with:
           persist-credentials: false
       - id: p
-        run: echo "m=$(python3 -c 'import json;j=json.load(open("synth/ACC_JOBS.json"));print(json.dumps([{"name":q["name"],"env":json.dumps(q["env"]),"pot":q["env"]["POT"],"micro":q.get("micro","0")} for q in j]))')" >> "$GITHUB_OUTPUT"
+        run: echo "m=$(python3 -c 'import json;j=json.load(open("synth/ACC_JOBS.json"));print(json.dumps([{"name":q["name"],"env":json.dumps(q["env"]),"pot":q["env"]["POT"],"micro":q.get("micro","0"),"torch":q.get("torch","0")} for q in j]))')" >> "$GITHUB_OUTPUT"
   run:
     needs: plan
     runs-on: ubuntu-latest
@@ -35,6 +35,8 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -q numpy pandas pyarrow scipy scikit-learn lightgbm requests
+      - if: matrix.torch != '0'
+        run: pip install -q torch --index-url https://download.pytorch.org/whl/cpu
       - uses: actions/cache/restore@v4
         with:
           path: labdata

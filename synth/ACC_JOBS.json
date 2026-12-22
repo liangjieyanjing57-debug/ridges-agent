@@ -1,122 +1,146 @@
 [
  {
-  "name": "seas 1h h5",
-  "micro": "0",
+  "name": "ens 1h h5",
+  "micro": "1",
+  "torch": "1",
   "env": {
    "POT": "1h",
    "ACC_H": "5",
-   "ACC_VARIANTS": "{\"last3\": {\"last\": 3}, \"+seasonal\": {\"last\": 3, \"seas\": 1}}"
+   "SCRIPT": "ens.py",
+   "TREE_VARIANTS": "{\"lr/2, rounds x2\": {\"rounds\": 2, \"lgb\": {\"learning_rate\": 0.02}}, \"63 leaves\": {\"rounds\": 0.75, \"lgb\": {\"num_leaves\": 63}}, \"15 leaves\": {\"rounds\": 1.6, \"lgb\": {\"num_leaves\": 15}}, \"min leaf x3\": {\"rounds\": 1.1, \"lgb\": {\"min_data_in_leaf\": 1200}}, \"random splits\": {\"rounds\": 1.5, \"lgb\": {\"extra_trees\": true}}, \"30% of inputs\": {\"rounds\": 1.1, \"lgb\": {\"feature_fraction\": 0.3}}}",
+   "NET_VARIANTS": "{\"net\": {}, \"bignet\": {\"width\": [384, 192, 96], \"epochs\": 16, \"drop\": 0.2}}"
   }
  },
  {
-  "name": "seas 1h h15",
-  "micro": "0",
+  "name": "ens 1h h15",
+  "micro": "1",
+  "torch": "1",
   "env": {
    "POT": "1h",
    "ACC_H": "15",
-   "ACC_VARIANTS": "{\"last3\": {\"last\": 3}, \"+seasonal\": {\"last\": 3, \"seas\": 1}}"
+   "SCRIPT": "ens.py",
+   "TREE_VARIANTS": "{\"lr/2, rounds x2\": {\"rounds\": 2, \"lgb\": {\"learning_rate\": 0.02}}, \"63 leaves\": {\"rounds\": 0.75, \"lgb\": {\"num_leaves\": 63}}, \"15 leaves\": {\"rounds\": 1.6, \"lgb\": {\"num_leaves\": 15}}, \"min leaf x3\": {\"rounds\": 1.1, \"lgb\": {\"min_data_in_leaf\": 1200}}, \"random splits\": {\"rounds\": 1.5, \"lgb\": {\"extra_trees\": true}}, \"30% of inputs\": {\"rounds\": 1.1, \"lgb\": {\"feature_fraction\": 0.3}}}",
+   "NET_VARIANTS": "{\"net\": {}, \"bignet\": {\"width\": [384, 192, 96], \"epochs\": 16, \"drop\": 0.2}}"
   }
  },
  {
-  "name": "seas 1h h30",
-  "micro": "0",
+  "name": "ens 1h h30",
+  "micro": "1",
+  "torch": "1",
   "env": {
    "POT": "1h",
    "ACC_H": "30",
-   "ACC_VARIANTS": "{\"last3\": {\"last\": 3}, \"+seasonal\": {\"last\": 3, \"seas\": 1}}"
+   "SCRIPT": "ens.py",
+   "TREE_VARIANTS": "{\"lr/2, rounds x2\": {\"rounds\": 2, \"lgb\": {\"learning_rate\": 0.02}}, \"63 leaves\": {\"rounds\": 0.75, \"lgb\": {\"num_leaves\": 63}}, \"15 leaves\": {\"rounds\": 1.6, \"lgb\": {\"num_leaves\": 15}}, \"min leaf x3\": {\"rounds\": 1.1, \"lgb\": {\"min_data_in_leaf\": 1200}}, \"random splits\": {\"rounds\": 1.5, \"lgb\": {\"extra_trees\": true}}, \"30% of inputs\": {\"rounds\": 1.1, \"lgb\": {\"feature_fraction\": 0.3}}}",
+   "NET_VARIANTS": "{\"net\": {}, \"bignet\": {\"width\": [384, 192, 96], \"epochs\": 16, \"drop\": 0.2}}"
   }
  },
  {
-  "name": "seas 1h h60",
-  "micro": "0",
+  "name": "ens 1h h60",
+  "micro": "1",
+  "torch": "1",
   "env": {
    "POT": "1h",
    "ACC_H": "60",
-   "ACC_VARIANTS": "{\"last3\": {\"last\": 3}, \"+seasonal\": {\"last\": 3, \"seas\": 1}}"
+   "SCRIPT": "ens.py",
+   "TREE_VARIANTS": "{\"lr/2, rounds x2\": {\"rounds\": 2, \"lgb\": {\"learning_rate\": 0.02}}, \"63 leaves\": {\"rounds\": 0.75, \"lgb\": {\"num_leaves\": 63}}, \"15 leaves\": {\"rounds\": 1.6, \"lgb\": {\"num_leaves\": 15}}, \"min leaf x3\": {\"rounds\": 1.1, \"lgb\": {\"min_data_in_leaf\": 1200}}, \"random splits\": {\"rounds\": 1.5, \"lgb\": {\"extra_trees\": true}}, \"30% of inputs\": {\"rounds\": 1.1, \"lgb\": {\"feature_fraction\": 0.3}}}",
+   "NET_VARIANTS": "{\"net\": {}, \"bignet\": {\"width\": [384, 192, 96], \"epochs\": 16, \"drop\": 0.2}}"
   }
  },
  {
-  "name": "seas 24h_crypto h5",
-  "micro": "0",
+  "name": "ens 24h_crypto h5",
+  "micro": "1",
+  "torch": "1",
   "env": {
    "POT": "24h_crypto",
    "ACC_H": "5",
-   "ACC_VARIANTS": "{\"last3\": {\"last\": 3}, \"+seasonal\": {\"last\": 3, \"seas\": 1}}"
+   "SCRIPT": "ens.py",
+   "TREE_VARIANTS": "{\"lr/2, rounds x2\": {\"rounds\": 2, \"lgb\": {\"learning_rate\": 0.02}}, \"63 leaves\": {\"rounds\": 0.75, \"lgb\": {\"num_leaves\": 63}}, \"15 leaves\": {\"rounds\": 1.6, \"lgb\": {\"num_leaves\": 15}}, \"min leaf x3\": {\"rounds\": 1.1, \"lgb\": {\"min_data_in_leaf\": 1200}}, \"random splits\": {\"rounds\": 1.5, \"lgb\": {\"extra_trees\": true}}, \"30% of inputs\": {\"rounds\": 1.1, \"lgb\": {\"feature_fraction\": 0.3}}}",
+   "NET_VARIANTS": "{\"net\": {}, \"bignet\": {\"width\": [384, 192, 96], \"epochs\": 16, \"drop\": 0.2}}"
   }
  },
  {
-  "name": "seas 24h_crypto h30",
-  "micro": "0",
+  "name": "ens 24h_crypto h30",
+  "micro": "1",
+  "torch": "1",
   "env": {
    "POT": "24h_crypto",
    "ACC_H": "30",
-   "ACC_VARIANTS": "{\"last3\": {\"last\": 3}, \"+seasonal\": {\"last\": 3, \"seas\": 1}}"
+   "SCRIPT": "ens.py",
+   "TREE_VARIANTS": "{\"lr/2, rounds x2\": {\"rounds\": 2, \"lgb\": {\"learning_rate\": 0.02}}, \"63 leaves\": {\"rounds\": 0.75, \"lgb\": {\"num_leaves\": 63}}, \"15 leaves\": {\"rounds\": 1.6, \"lgb\": {\"num_leaves\": 15}}, \"min leaf x3\": {\"rounds\": 1.1, \"lgb\": {\"min_data_in_leaf\": 1200}}, \"random splits\": {\"rounds\": 1.5, \"lgb\": {\"extra_trees\": true}}, \"30% of inputs\": {\"rounds\": 1.1, \"lgb\": {\"feature_fraction\": 0.3}}}",
+   "NET_VARIANTS": "{\"net\": {}, \"bignet\": {\"width\": [384, 192, 96], \"epochs\": 16, \"drop\": 0.2}}"
   }
  },
  {
-  "name": "seas 24h_crypto h180",
-  "micro": "0",
+  "name": "ens 24h_crypto h180",
+  "micro": "1",
+  "torch": "1",
   "env": {
    "POT": "24h_crypto",
    "ACC_H": "180",
-   "ACC_VARIANTS": "{\"last3\": {\"last\": 3}, \"+seasonal\": {\"last\": 3, \"seas\": 1}}"
+   "SCRIPT": "ens.py",
+   "TREE_VARIANTS": "{\"lr/2, rounds x2\": {\"rounds\": 2, \"lgb\": {\"learning_rate\": 0.02}}, \"63 leaves\": {\"rounds\": 0.75, \"lgb\": {\"num_leaves\": 63}}, \"15 leaves\": {\"rounds\": 1.6, \"lgb\": {\"num_leaves\": 15}}, \"min leaf x3\": {\"rounds\": 1.1, \"lgb\": {\"min_data_in_leaf\": 1200}}, \"random splits\": {\"rounds\": 1.5, \"lgb\": {\"extra_trees\": true}}, \"30% of inputs\": {\"rounds\": 1.1, \"lgb\": {\"feature_fraction\": 0.3}}}",
+   "NET_VARIANTS": "{\"net\": {}, \"bignet\": {\"width\": [384, 192, 96], \"epochs\": 16, \"drop\": 0.2}}"
   }
  },
  {
-  "name": "seas 24h_crypto h1440",
-  "micro": "0",
+  "name": "ens 24h_crypto h1440",
+  "micro": "1",
+  "torch": "1",
   "env": {
    "POT": "24h_crypto",
    "ACC_H": "1440",
-   "ACC_VARIANTS": "{\"last3\": {\"last\": 3}, \"+seasonal\": {\"last\": 3, \"seas\": 1}}"
+   "SCRIPT": "ens.py",
+   "TREE_VARIANTS": "{\"lr/2, rounds x2\": {\"rounds\": 2, \"lgb\": {\"learning_rate\": 0.02}}, \"63 leaves\": {\"rounds\": 0.75, \"lgb\": {\"num_leaves\": 63}}, \"15 leaves\": {\"rounds\": 1.6, \"lgb\": {\"num_leaves\": 15}}, \"min leaf x3\": {\"rounds\": 1.1, \"lgb\": {\"min_data_in_leaf\": 1200}}, \"random splits\": {\"rounds\": 1.5, \"lgb\": {\"extra_trees\": true}}, \"30% of inputs\": {\"rounds\": 1.1, \"lgb\": {\"feature_fraction\": 0.3}}}",
+   "NET_VARIANTS": "{\"net\": {}, \"bignet\": {\"width\": [384, 192, 96], \"epochs\": 16, \"drop\": 0.2}}"
   }
  },
  {
-  "name": "seas 24h_eq a",
+  "name": "ens 24h_eq h5",
   "micro": "0",
+  "torch": "1",
   "env": {
    "POT": "24h_eq",
-   "ACC_H": "5,30",
-   "ACC_VARIANTS": "{\"last3\": {\"last\": 3}, \"+seasonal\": {\"last\": 3, \"seas\": 1}}"
+   "ACC_H": "5",
+   "SCRIPT": "ens.py",
+   "TREE_VARIANTS": "{\"lr/2, rounds x2\": {\"rounds\": 2, \"lgb\": {\"learning_rate\": 0.015}}, \"63 leaves\": {\"rounds\": 0.75, \"lgb\": {\"num_leaves\": 31}}, \"15 leaves\": {\"rounds\": 1.6, \"lgb\": {\"num_leaves\": 8}}, \"min leaf x3\": {\"rounds\": 1.1, \"lgb\": {\"min_data_in_leaf\": 1800}}, \"random splits\": {\"rounds\": 1.5, \"lgb\": {\"extra_trees\": true}}, \"30% of inputs\": {\"rounds\": 1.1, \"lgb\": {\"feature_fraction\": 0.3}}}",
+   "NET_VARIANTS": "{\"net\": {}, \"bignet\": {\"width\": [384, 192, 96], \"epochs\": 16, \"drop\": 0.2}}"
   }
  },
  {
-  "name": "seas 24h_eq b",
+  "name": "ens 24h_eq h30",
   "micro": "0",
+  "torch": "1",
   "env": {
    "POT": "24h_eq",
-   "ACC_H": "180,1440",
-   "ACC_VARIANTS": "{\"last3\": {\"last\": 3}, \"+seasonal\": {\"last\": 3, \"seas\": 1}}"
+   "ACC_H": "30",
+   "SCRIPT": "ens.py",
+   "TREE_VARIANTS": "{\"lr/2, rounds x2\": {\"rounds\": 2, \"lgb\": {\"learning_rate\": 0.015}}, \"63 leaves\": {\"rounds\": 0.75, \"lgb\": {\"num_leaves\": 31}}, \"15 leaves\": {\"rounds\": 1.6, \"lgb\": {\"num_leaves\": 8}}, \"min leaf x3\": {\"rounds\": 1.1, \"lgb\": {\"min_data_in_leaf\": 1800}}, \"random splits\": {\"rounds\": 1.5, \"lgb\": {\"extra_trees\": true}}, \"30% of inputs\": {\"rounds\": 1.1, \"lgb\": {\"feature_fraction\": 0.3}}}",
+   "NET_VARIANTS": "{\"net\": {}, \"bignet\": {\"width\": [384, 192, 96], \"epochs\": 16, \"drop\": 0.2}}"
   }
  },
  {
-  "name": "hist 24h_crypto 1440,180",
+  "name": "ens 24h_eq h180",
   "micro": "0",
+  "torch": "1",
   "env": {
-   "POT": "24h_crypto",
-   "ACC_H": "1440,180",
-   "M0": "2019-11",
-   "ACC_VARIANTS": "{\"from 2023-02\": {\"last\": 3, \"tmin\": \"2023-02-15\"}, \"from 2022\": {\"last\": 3, \"tmin\": \"2022-01-01\"}, \"from 2021\": {\"last\": 3, \"tmin\": \"2021-01-01\"}, \"from 2020\": {\"last\": 3, \"tmin\": \"2020-01-01\"}}"
+   "POT": "24h_eq",
+   "ACC_H": "180",
+   "SCRIPT": "ens.py",
+   "TREE_VARIANTS": "{\"lr/2, rounds x2\": {\"rounds\": 2, \"lgb\": {\"learning_rate\": 0.015}}, \"63 leaves\": {\"rounds\": 0.75, \"lgb\": {\"num_leaves\": 31}}, \"15 leaves\": {\"rounds\": 1.6, \"lgb\": {\"num_leaves\": 8}}, \"min leaf x3\": {\"rounds\": 1.1, \"lgb\": {\"min_data_in_leaf\": 1800}}, \"random splits\": {\"rounds\": 1.5, \"lgb\": {\"extra_trees\": true}}, \"30% of inputs\": {\"rounds\": 1.1, \"lgb\": {\"feature_fraction\": 0.3}}}",
+   "NET_VARIANTS": "{\"net\": {}, \"bignet\": {\"width\": [384, 192, 96], \"epochs\": 16, \"drop\": 0.2}}"
   }
  },
  {
-  "name": "hist 24h_crypto 30,5",
+  "name": "ens 24h_eq h1440",
   "micro": "0",
+  "torch": "1",
   "env": {
-   "POT": "24h_crypto",
-   "ACC_H": "30,5",
-   "M0": "2019-11",
-   "ACC_VARIANTS": "{\"from 2023-02\": {\"last\": 3, \"tmin\": \"2023-02-15\"}, \"from 2022\": {\"last\": 3, \"tmin\": \"2022-01-01\"}, \"from 2021\": {\"last\": 3, \"tmin\": \"2021-01-01\"}, \"from 2020\": {\"last\": 3, \"tmin\": \"2020-01-01\"}}"
-  }
- },
- {
-  "name": "hist 1h 60,30",
-  "micro": "0",
-  "env": {
-   "POT": "1h",
-   "ACC_H": "60,30",
-   "M0": "2019-11",
-   "ACC_VARIANTS": "{\"from 2023-02\": {\"last\": 3, \"tmin\": \"2023-02-15\"}, \"from 2022\": {\"last\": 3, \"tmin\": \"2022-01-01\"}, \"from 2021\": {\"last\": 3, \"tmin\": \"2021-01-01\"}, \"from 2020\": {\"last\": 3, \"tmin\": \"2020-01-01\"}}"
+   "POT": "24h_eq",
+   "ACC_H": "1440",
+   "SCRIPT": "ens.py",
+   "TREE_VARIANTS": "{\"lr/2, rounds x2\": {\"rounds\": 2, \"lgb\": {\"learning_rate\": 0.015}}, \"63 leaves\": {\"rounds\": 0.75, \"lgb\": {\"num_leaves\": 31}}, \"15 leaves\": {\"rounds\": 1.6, \"lgb\": {\"num_leaves\": 8}}, \"min leaf x3\": {\"rounds\": 1.1, \"lgb\": {\"min_data_in_leaf\": 1800}}, \"random splits\": {\"rounds\": 1.5, \"lgb\": {\"extra_trees\": true}}, \"30% of inputs\": {\"rounds\": 1.1, \"lgb\": {\"feature_fraction\": 0.3}}}",
+   "NET_VARIANTS": "{\"net\": {}, \"bignet\": {\"width\": [384, 192, 96], \"epochs\": 16, \"drop\": 0.2}}"
   }
  }
 ]
