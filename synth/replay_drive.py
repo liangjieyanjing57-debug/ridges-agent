@@ -78,7 +78,17 @@ if run.exists():
 shutil.copytree(src, run)
 con = R.connect(run)
 
-if a.variant != "none":
+if a.variant.startswith("fc-"):         # ready-made forecasts: synth/data/<variant>_<pot>.parquet (asset, T, 4 x 32 uint16 counts)
+    F = pd.read_parquet(os.path.join(a.model_dir, "data", f"{a.variant}_{POT}.parquet"))
+    rows = [(COMP, aa, int(T), 999, "SYNTH_TEST", int(np.frombuffer(c, "uint16")[:32].sum()), c, "spool") for aa, T, c in zip(F["asset"], F["T"], F["counts"])
+            if b0 - 4 * 86400 <= T < b0 + bx.BLOCK_S and aa in ASSETS and bx_data.on_stride(COMP, int(T))]
+    con.executemany("INSERT OR REPLACE INTO ens VALUES(?,?,?,?,?,?,?,?)", rows)
+    born = b0 - 30 * 86400
+    con.execute("INSERT OR REPLACE INTO regs(key, uid, born, d0, hotkeys, coldkey, reg_block, ramp_start) VALUES(?,?,?,?,?,?,?,?)",
+                (json.dumps([999, 1]), 999, born, json.dumps(0.0), json.dumps(["SYNTH_TEST"]), "", 1, born))
+    con.commit()
+    print(f"variant {a.variant}: {len(rows)} ready-made forecasts", flush=True)
+elif a.variant != "none":
     sys.path.insert(0, a.model_dir)
     import modeling as M
     # generic modifiers: "<base>+hN=v+pv=v+we_hN=v+feat=1" (hN: dispersion scale at horizon N minutes for this pot)

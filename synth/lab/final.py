@@ -103,7 +103,7 @@ json.dump({str(h): dict(fe=v["fe"], n=len(v["ms"]), booster=v["mb"] is not None,
 
 
 def predict(x, h):
-    f = FINAL[h]; p = np.mean([m.predict(x[f["fe"]]) for m in f["ms"]], 0); return .5 * (x["_base"].to_numpy() + p + np.log(h)) + (f["mb"].predict(x[f["fe"]]) if f["mb"] else 0) + f["c"][0]
+    f = FINAL[h]; x = x.reindex(columns=list(dict.fromkeys(list(x.columns) + f["fe"]))).astype(float, errors="ignore"); p = np.mean([m.predict(x[f["fe"]]) for m in f["ms"]], 0); return .5 * (x["_base"].to_numpy() + p + np.log(h)) + (f["mb"].predict(x[f["fe"]]) if f["mb"] else 0) + f["c"][0]
 
 
 # ---- December, once: inputs for the equity-type assets come from the scorer's own Hyperliquid closes

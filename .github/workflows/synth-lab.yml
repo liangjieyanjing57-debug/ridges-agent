@@ -35,6 +35,7 @@ jobs:
         run: |
           set -a; [ -f synth/LAB_ENV ] && . synth/LAB_ENV; POT=${{ matrix.pot }}; set +a
           rm -rf "labdata/m_$POT"
+          case " ${LAB_POTS:-$POT} " in *" $POT "*) ;; *) echo "skipped"; exit 0;; esac
           mkdir -p labdata
           python -u "synth/lab/$(cat synth/LAB_SCRIPT)"
       - name: publish models and December forecasts to branch lab-<pot>
