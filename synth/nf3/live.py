@@ -94,36 +94,67 @@ def _seconds(a, s, e):
     return np.array(out, float).reshape(-1, 7)
 
 
+_slock = {a: threading.Lock() for a in V3.MAJ}
+
+
 def sec_update(a, end, budget=None):
     """15-second blocks of coin a up to `end` (multiple of 15); a long gap is filled as far as the time budget allows"""
     f = DIR / f"{a}_blocks.parquet"; d = _sec.get(a); t0 = time.time()
     if d is None: d = pd.read_parquet(f) if f.exists() else None
     lo = end - 15 * SEC_KEEP; s = max(lo, int(d["t"].iloc[-1]) + 15) if d is not None and len(d) else lo
     if d is not None and len(d) and s - int(d["t"].iloc[-1]) > 15: d = None                       # older than everything we keep
+    n0 = 0
     while s < end:
-        e = min(end, s + 990); q = _seconds(a, s, e)
+        e = min(end, s + 990); q = _seconds(a, s, e); n0 += 1
         if len(q) < .5 * (e - s): raise RuntimeError(f"{a}: only {len(q)} second bars for {e - s} s")
         if q[0, 0] > s: q = np.vstack([[s, *([q[0, 3]] * 3), 0, 0, 0], q])
         if q[-1, 0] < e - 1: q = np.vstack([q, [e - 1, *([q[-1, 3]] * 3), 0, 0, 0]])
         n = V3.blocks(*q.T)
-        if d is not None and len(d): r = float(n["lc"].iloc[0] - d["lc"].iloc[-1]); r5 = np.log(q[4, 3]) - float(d["lc"].iloc[-1]) if len(q) > 4 else 0.; n.loc[0, "r1"] += (np.log(q[0, 3]) - float(d["lc"].iloc[-1])) ** 2; n.loc[0, "r5"] += r5 ** 2 - (np.log(q[4, 3]) - np.log(q[0, 3])) ** 2 if len(q) > 4 else 0.
+        if d is not None and len(d):                                                                  # returns across the seam
+            c0 = float(d["lc"].iloc[-1]); n.loc[0, "r1"] += (np.log(q[0, 3]) - c0) ** 2
+            if len(q) > 4: n.loc[0, "r5"] += (np.log(q[4, 3]) - c0) ** 2 - (np.log(q[4, 3]) - np.log(q[0, 3])) ** 2
         d = n if d is None else pd.concat([d, n], ignore_index=True); s = e; _sec[a] = d
         if budget and time.time() - t0 > budget: break
+    if d is None: return d
     d = d[d["t"] >= lo].reset_index(drop=True); _sec[a] = d
-    if len(d) and (end % 1800 < 15 or not f.exists()): d.to_parquet(f, index=False)
+    if len(d) and (end % 1800 < 15 or n0 > 20 or not f.exists()): d.to_parquet(f, index=False)
     return d
 
 
-def micro(T, budget=5.0):
-    """{coin: Micro} with blocks that end 45 seconds before T; coins whose second bars are not available are left out"""
-    end = (T - V3.CUT) // 15 * 15; out = {}
+def warm(T=None):
+    """fill the whole second-bar history (29 hours per coin; about 110 requests each). Used by the installer and, in the background,
+    after a long pause of the service."""
+    end = (int(T or _now()) - V3.CUT) // 15 * 15; out = {}
     def one(a):
-        d = sec_update(a, end, budget); return a, d
+        with _slock[a]: return a, sec_update(a, end)
+    with cf.ThreadPoolExecutor(4) as ex:
+        for q in [ex.submit(one, a) for a in V3.MAJ]:
+            try: a, d = q.result(); out[a] = len(d)
+            except Exception as e: print(f"second bars: {e!r}"[:200], flush=True)
+    return out
+
+
+_bg = {}
+
+
+def micro(T, budget=5.0):
+    """{coin: Micro} with blocks that end 45 seconds before T; coins whose second bars are not available are left out (the model
+    copes without). Gaps of more than an hour are filled in the background instead of holding up the forecast."""
+    end = (T - V3.CUT) // 15 * 15; out = {}; gap = {}
+    for a in V3.MAJ:
+        d = _sec.get(a); f = DIR / f"{a}_blocks.parquet"
+        if d is None and f.exists(): d = _sec[a] = pd.read_parquet(f)
+        gap[a] = end - (int(d["t"].iloc[-1]) + 15) if d is not None and len(d) else 10 ** 9
+    if max(gap.values()) > 3600 and not (_bg.get("t") and _bg["t"].is_alive()): _bg["t"] = threading.Thread(target=warm, daemon=True); _bg["t"].start(); print("second bars: filling a long gap in the background", flush=True)
+    def one(a):
+        if gap[a] > 3600 or not _slock[a].acquire(timeout=1.0): return a, None
+        try: return a, sec_update(a, end, budget)
+        finally: _slock[a].release()
     with cf.ThreadPoolExecutor(4) as ex:
         for q in [ex.submit(one, a) for a in V3.MAJ]:
             try:
-                a, d = q.result(timeout=budget + 10)
-                if len(d) and int(d["t"].iloc[-1]) + 15 >= end: out[a] = V3.Micro(d[d["t"] < end])
+                a, d = q.result(timeout=budget + 14)
+                if d is not None and len(d) and int(d["t"].iloc[-1]) + 15 >= end and end - int(d["t"].iloc[0]) >= 15 * 5760: out[a] = V3.Micro(d[d["t"] < end])
             except Exception as e: print(f"second bars: {e!r}"[:200], flush=True)
     return out
 

@@ -5,8 +5,8 @@
 # forecasts with the NEW model, measures the busiest minute of the hour, sends one real test round, restarts synth-push. If any
 # check fails, the previous files are put back and the service is not restarted. SN11 is not touched.
 set -euo pipefail
-REL="https://raw.githubusercontent.com/liangjieyanjing57-debug/ridges-agent/e0e9f993f56452fa3bb09a99000a3983857f2bca/nf3.tar.gz"
-SHA="b0aa97d131c8a22d483599ffad418de3ce0e27d0e8e856771bf08f7765a679a1"
+REL="https://raw.githubusercontent.com/liangjieyanjing57-debug/ridges-agent/b8edddaba749223d4020597ceb0ecb1506c032e8/nf3.tar.gz"
+SHA="b111aecd74c198ef2ac8ad47a920a38f6f1185d16103147db11cbea479fe8ef1"
 export PATH="$HOME/.local/bin:$PATH"
 cd "$HOME/synth-subnet"
 D=synth/miner; PY=.venv/bin/python; BK=$D/backup_before_nf3; TMP="$(mktemp -d)"
@@ -42,6 +42,9 @@ import json, time, sys
 import numpy as np, push_miner as P
 from synth.miner import live_sim as S
 bad = 0; t0 = time.time()
+try: S._nf3_paths("BTC", P.iso(int(time.time() // 60 * 60)), 60, 3600)
+except Exception as e: print(f"first try: {e!r}"[:300])
+import importlib; N = importlib.import_module("nf3.live"); print("second bars, blocks per coin:", N.warm(), f"{time.time() - t0:.0f}s", flush=True); N._mic.clear()
 def one(comp, a, T):
     c = P.COMP[comp]; x = S._nf3_paths(a, P.iso(T), c["ti"], c["tl"]); si, js = P.build(comp, a, T); return x, len(json.loads(js))      # raises if the new model has any problem
 for comp, assets in (("1h", P.A1H), ("24h", P.A24)):
@@ -53,7 +56,7 @@ for comp, assets in (("1h", P.A1H), ("24h", P.A24)):
             print(f"{'ok ' if ok else 'BAD'} {comp:3s} {a:6s} start {x[0, 0]:<10.6g} typical move at the end {q:.2f}%  {time.time() - t:.1f}s", flush=True); bad += not ok
         except Exception as e:
             print(f"BAD {comp} {a}: {e!r}"[:300], flush=True); bad += 1
-import importlib; N = importlib.import_module("nf3.live"); m = N._mic.get("m") or {}; print("coins with second bars:", sorted(m)); bad += len(m) < 4
+m = N._mic.get("m") or {}; print("coins with second bars:", sorted(m)); bad += len(m) < 4
 if not bad:
     T = int(time.time() // 60 * 60); t = time.time(); N._mic.clear()
     for comp, a in [("24h", "XAU"), ("24h", "AAPLX")] + [("1h", a) for a in P.A1H] + [("24h", "BTC")]: P.build(comp, a, T)
