@@ -1,4 +1,4 @@
-# Public SN50 data for an offline BX block replay (our scoring runs elsewhere). Triggered by editing synth/REPLAY.
+# Public SN50 data for an offline BX block replay (our scoring runs elsewhere). Triggered by editing synth/REPLAY (all three pots).
 name: synth-replay-data
 on:
   push:
@@ -11,6 +11,10 @@ jobs:
   data:
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        pot: [1h, 24h_crypto, 24h_eq]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -21,14 +25,14 @@ jobs:
       - run: pip install -q pandas pyarrow
       - name: fetch
         run: |
-          set -a; . synth/REPLAY; set +a
+          set -a; . synth/REPLAY; POT=${{ matrix.pot }}; set +a
           python synth/replay_data.py
           du -sh replay_data; ls replay_data/counts | head -40
       - name: publish to branch replay-data-<pot>
         env:
           TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          set -a; . synth/REPLAY; set +a
+          POT=${{ matrix.pot }}
           cd replay_data
           git init -q -b "replay-data-${POT}"
           git config user.email "actions@github.com"; git config user.name "replay-data"
