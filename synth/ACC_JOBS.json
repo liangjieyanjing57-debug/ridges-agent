@@ -1,35 +1,122 @@
 [
  {
-  "name": "parity3 1h",
-  "micro": "0",
-  "torch": "0",
-  "env": {
-   "POT": "1h",
-   "ACC_H": "0",
-   "SCRIPT": "parity3.py",
-   "REL": "e0e9f993f56452fa3bb09a99000a3983857f2bca"
-  }
- },
- {
-  "name": "parity3 24h_crypto",
-  "micro": "0",
-  "torch": "0",
-  "env": {
-   "POT": "24h_crypto",
-   "ACC_H": "0",
-   "SCRIPT": "parity3.py",
-   "REL": "e0e9f993f56452fa3bb09a99000a3983857f2bca"
-  }
- },
- {
-  "name": "parity3 24h_eq",
+  "name": "mkt 24h_eq h5",
   "micro": "0",
   "torch": "0",
   "env": {
    "POT": "24h_eq",
-   "ACC_H": "0",
-   "SCRIPT": "parity3.py",
-   "REL": "e0e9f993f56452fa3bb09a99000a3983857f2bca"
+   "ACC_H": "5",
+   "ACC_VARIANTS": "{\"own only\": {\"last\": 2}, \"+ the others\": {\"last\": 2, \"mkt\": 1}, \"+ the others, no group\": {\"last\": 2, \"mkt\": 1, \"drop\": \"mg_\"}}"
+  }
+ },
+ {
+  "name": "mkt 24h_eq h30",
+  "micro": "0",
+  "torch": "0",
+  "env": {
+   "POT": "24h_eq",
+   "ACC_H": "30",
+   "ACC_VARIANTS": "{\"own only\": {\"last\": 2}, \"+ the others\": {\"last\": 2, \"mkt\": 1}, \"+ the others, no group\": {\"last\": 2, \"mkt\": 1, \"drop\": \"mg_\"}}"
+  }
+ },
+ {
+  "name": "mkt 24h_eq h180",
+  "micro": "0",
+  "torch": "0",
+  "env": {
+   "POT": "24h_eq",
+   "ACC_H": "180",
+   "ACC_VARIANTS": "{\"own only\": {\"last\": 2}, \"+ the others\": {\"last\": 2, \"mkt\": 1}, \"+ the others, no group\": {\"last\": 2, \"mkt\": 1, \"drop\": \"mg_\"}}"
+  }
+ },
+ {
+  "name": "mkt 24h_eq h1440",
+  "micro": "0",
+  "torch": "0",
+  "env": {
+   "POT": "24h_eq",
+   "ACC_H": "1440",
+   "ACC_VARIANTS": "{\"own only\": {\"last\": 2}, \"+ the others\": {\"last\": 2, \"mkt\": 1}, \"+ the others, no group\": {\"last\": 2, \"mkt\": 1, \"drop\": \"mg_\"}}"
+  }
+ },
+ {
+  "name": "mkt 24h_crypto h5",
+  "micro": "1",
+  "torch": "0",
+  "env": {
+   "POT": "24h_crypto",
+   "ACC_H": "5",
+   "ACC_VARIANTS": "{\"full\": {\"last\": 2, \"cut\": 45, \"seas\": 1, \"slag\": 3, \"drop\": \"se_w8,se_d28\"}, \"+ the others\": {\"last\": 2, \"cut\": 45, \"seas\": 1, \"slag\": 3, \"drop\": \"se_w8,se_d28\", \"mkt\": 1}}"
+  }
+ },
+ {
+  "name": "mkt 24h_crypto h30",
+  "micro": "1",
+  "torch": "0",
+  "env": {
+   "POT": "24h_crypto",
+   "ACC_H": "30",
+   "ACC_VARIANTS": "{\"full\": {\"last\": 2, \"cut\": 45, \"seas\": 1, \"slag\": 3, \"drop\": \"se_w8,se_d28\"}, \"+ the others\": {\"last\": 2, \"cut\": 45, \"seas\": 1, \"slag\": 3, \"drop\": \"se_w8,se_d28\", \"mkt\": 1}}"
+  }
+ },
+ {
+  "name": "mkt 24h_crypto h180",
+  "micro": "1",
+  "torch": "0",
+  "env": {
+   "POT": "24h_crypto",
+   "ACC_H": "180",
+   "ACC_VARIANTS": "{\"full\": {\"last\": 2, \"cut\": 45, \"seas\": 1, \"slag\": 3, \"drop\": \"se_w8,se_d28\"}, \"+ the others\": {\"last\": 2, \"cut\": 45, \"seas\": 1, \"slag\": 3, \"drop\": \"se_w8,se_d28\", \"mkt\": 1}}"
+  }
+ },
+ {
+  "name": "mkt 24h_crypto h1440",
+  "micro": "0",
+  "torch": "0",
+  "env": {
+   "POT": "24h_crypto",
+   "ACC_H": "1440",
+   "ACC_VARIANTS": "{\"full\": {\"last\": 2}, \"+ the others\": {\"last\": 2, \"mkt\": 1}}"
+  }
+ },
+ {
+  "name": "act 24h_eq h5",
+  "micro": "0",
+  "torch": "0",
+  "env": {
+   "POT": "24h_eq",
+   "ACC_H": "5",
+   "ACC_VARIANTS": "{\"closes only\": {\"last\": 2}, \"+ trades and volume\": {\"last\": 2, \"act\": 1}, \"+ trades only\": {\"last\": 2, \"act\": 1, \"drop\": \"ac_vo\"}}"
+  }
+ },
+ {
+  "name": "act 24h_eq h30",
+  "micro": "0",
+  "torch": "0",
+  "env": {
+   "POT": "24h_eq",
+   "ACC_H": "30",
+   "ACC_VARIANTS": "{\"closes only\": {\"last\": 2}, \"+ trades and volume\": {\"last\": 2, \"act\": 1}, \"+ trades only\": {\"last\": 2, \"act\": 1, \"drop\": \"ac_vo\"}}"
+  }
+ },
+ {
+  "name": "act 24h_eq h180",
+  "micro": "0",
+  "torch": "0",
+  "env": {
+   "POT": "24h_eq",
+   "ACC_H": "180",
+   "ACC_VARIANTS": "{\"closes only\": {\"last\": 2}, \"+ trades and volume\": {\"last\": 2, \"act\": 1}, \"+ trades only\": {\"last\": 2, \"act\": 1, \"drop\": \"ac_vo\"}}"
+  }
+ },
+ {
+  "name": "act 24h_eq h1440",
+  "micro": "0",
+  "torch": "0",
+  "env": {
+   "POT": "24h_eq",
+   "ACC_H": "1440",
+   "ACC_VARIANTS": "{\"closes only\": {\"last\": 2}, \"+ trades and volume\": {\"last\": 2, \"act\": 1}, \"+ trades only\": {\"last\": 2, \"act\": 1, \"drop\": \"ac_vo\"}}"
   }
  }
 ]
