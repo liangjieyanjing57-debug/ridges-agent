@@ -1,1 +1,1 @@
-[{"name":"hlc","micro":"0","torch":"0","env":{"POT":"24h_eq","SCRIPT":"hl_candles.py"}}]
+[{"name":"pubdata","micro":"0","torch":"0","env":{"POT":"1h","SCRIPT":"pubdata.py","DAYS_S":"4"}}]
