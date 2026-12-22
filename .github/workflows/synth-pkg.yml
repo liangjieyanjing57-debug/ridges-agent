@@ -31,6 +31,6 @@ jobs:
           W: ${{ matrix.what }}
         run: |
           NFKEY=$(printf '%s|nf4' "$KEY" | sha256sum | cut -c1-20); echo "::add-mask::$NFKEY"; export NFKEY; unset KEY
-          if [ "$W" = rehearsal ]; then python -u synth/lab/e2e4.py; exit $?; fi
-          curl -fsSL "$(grep -m1 '^REL=' synth/deploy_nf3.sh | cut -d'"' -f2)" -o nf.enc
-          POT=$W python -u synth/lab/parity4.py
+          if [ "$W" = rehearsal ]; then python -u synth/lab/e2e5.py; exit $?; fi
+          dec() { curl -fsSL "$(grep -m1 '^REL=' "$1" | cut -d'"' -f2)" | openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:NFKEY | tar xz -C pkg; }
+          mkdir -p pkg; dec synth/deploy_nf3.sh; dec synth/deploy_nf31.sh; POT=$W python -u pkg/selftest/run_parity.py
