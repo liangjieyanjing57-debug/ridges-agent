@@ -1,0 +1,28 @@
+# Which bin does the scorer give to an unchanged price? Prints bin numbers only (no scoring code). Triggered by editing synth/bin_check.py.
+name: synth-bins
+on:
+  push:
+    branches: [main]
+    paths: [synth/bin_check.py]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  bins:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q numpy pandas pyarrow
+      - name: check
+        env:
+          KEY: ${{ secrets.SN50_VENDOR_KEY }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/vendor"
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in synth/vendor.enc -pass env:KEY | tar xz -C "$RUNNER_TEMP/vendor"
+          python -I synth/bin_check.py "$RUNNER_TEMP/vendor" 2>&1 | grep -E "bins|Error" | cut -c1-200
