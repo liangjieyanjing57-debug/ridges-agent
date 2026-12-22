@@ -4,8 +4,8 @@ public second-by-second bars that end CUT seconds before the start."""
 import io, json, os, sys, time
 import numpy as np, pandas as pd, lightgbm as lgb, pyarrow.parquet as pq
 from scipy import stats, optimize
-sys.path[:0] = ["synth/lab"]
-import clib as L, elib as E, events as EV
+sys.path[:0] = ["synth/lab", "synth/nf"]
+import clib as L, elib as E, events as EV, v3lib as V3
 POT = os.environ["POT"]; HS = [5, 15, 30, 60] if POT == "1h" else [5, 30, 180, 1440]; EQ = POT == "24h_eq"; LAST = int(os.environ.get("LAST", "3"))
 ts = lambda s: int(pd.Timestamp(s, tz="UTC").timestamp()); nu_of = lambda x: 2.05 + np.exp(x)
 A24 = ["BTC", "ETH", "SOL", "XRP", "HYPE", "XAU", "SP500", "NVDAX", "GOOGLX", "TSLAX", "AAPLX", "WTIOIL", "SPCX"]
@@ -191,6 +191,8 @@ for h in HS:
             b = BARS[a]; st = 600 if EQ and h <= 30 else step; T = np.arange(((b.t0 + warm) // st + 1) * st + off(a), min(b.t0 + 60 * (b.n - 1), V2 - 60 * h), st)
             x = build(a, b, PROF.get(a), T, h, cls(a), i, v.get("last", 3))
             if v.get("act"): activity(a, T, x, v.get("last", 3))
+            if v.get("oth"):
+                for k_, v_ in V3.others(a, {q: BARS[q] for q in (CR if not EQ else list(MAIN))}, T, v.get("last", 3)).items(): x[k_] = v_
             if "cut" in v: micro_features(a, T, x, v["cut"], bool(v.get("hype")))
             x["_main"] = (a in MAIN) if EQ else True; x["_i"] = i; X.append(x)
         X = pd.concat(X, ignore_index=True); r = X["_ret"].to_numpy(); t = X["_T"].to_numpy(); base = X["_base"].to_numpy(); mn = X["_main"].to_numpy(bool); w0 = np.where(mn, 1., .5)

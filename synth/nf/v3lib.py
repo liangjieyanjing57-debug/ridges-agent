@@ -53,6 +53,20 @@ def micro_features(a, M, T, base, cut=CUT):
     return {k: np.asarray(v, "float32") for k, v in f.items()}
 
 
+OTH = ("rv5", "rv15", "rv60", "rv240", "rv2880", "rv10080", "jmp60", "aret60")
+
+
+def others(a, B, T, last):
+    """the same recent measures averaged over the other coins at the same moment. B: {coin: Bars}"""
+    T = np.asarray(T, "int64"); R = {k: [] for k in OTH}
+    for o, b in B.items():
+        if o == a: continue
+        e = b.idx(T) - last; b0 = L.lg(b.win(b.c_r2, e - 1439, e))
+        for k in (5, 15, 60, 240, 2880, 10080): R[f"rv{k}"].append(L.lg(b.win(b.c_r2, e - k + 1, e)) - b0)
+        m = b.win(b.c_abs, e - 59, e); R["jmp60"].append(np.log((m ** 2 + L.EPS) / (b.win(b.c_r2, e - 59, e) + L.EPS))); ok = (e - 60 >= 0) & (e < b.n); e_ = np.where(ok, e, 60); R["aret60"].append(np.where(ok, np.minimum(np.abs(b.lc[e_] - b.lc[e_ - 60]) / np.exp(.5 * b0) / np.sqrt(60), 8), np.nan))
+    with np.errstate(all="ignore"): return {f"mx_{k}": np.nanmean(np.stack(v), 0).astype("float32") for k, v in R.items()}
+
+
 def closure(T, h):
     """(share of the window (T, T+h] inside a closure of the US markets, does it start inside?). A closure runs from 17:00 New York
     on the last trading day (14:00 after an early close) to 18:00 on the evening before the next trading day."""
