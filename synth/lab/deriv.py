@@ -2,8 +2,8 @@
 implied volatility of near-the-money option trades of the last two hours, per expiry. Public data only."""
 import concurrent.futures as cf, json, math, os, sys, time, urllib.request
 import numpy as np, pandas as pd
-CCY, MON = os.environ["CCY"], os.environ["MONTH"]; U = "https://history.deribit.com/api/v2/public/get_last_trades_by_currency_and_time"
-m0 = pd.Timestamp(MON + "-01", tz="UTC"); m1 = min(m0 + pd.offsets.MonthBegin(1), pd.Timestamp("2026-12-22", tz="UTC")); H = np.arange(int(m0.timestamp()), int(m1.timestamp()), 3600); M = {m: i + 1 for i, m in enumerate("JAN FEB MAR APR MAY JUN JUL AUG SEP OCT NOV DEC".split())}
+CCY = os.environ["CCY"]; U = "https://history.deribit.com/api/v2/public/get_last_trades_by_currency_and_time"
+M = {m: i + 1 for i, m in enumerate("JAN FEB MAR APR MAY JUN JUL AUG SEP OCT NOV DEC".split())}
 
 
 def get(a, b, n=1000):
@@ -29,6 +29,9 @@ def one(t):
     return rows
 
 
-t0 = time.time()
-with cf.ThreadPoolExecutor(6) as ex: R = [r for x in ex.map(one, H) for r in x]
-os.makedirs("pub", exist_ok=True); D = pd.DataFrame(R, columns=["t", "e", "iv", "ivm", "n"]); D.to_parquet(f"pub/{CCY}_{MON}.parquet", index=False); print(CCY, MON, "hours", len(H), "with data", D["t"].nunique(), "rows", len(D), f"{time.time()-t0:.0f}s"); print("  h0 done"); print("done")
+os.makedirs("pub", exist_ok=True)
+for MON in os.environ["MONTHS"].split(","):
+    m0 = pd.Timestamp(MON + "-01", tz="UTC"); m1 = min(m0 + pd.offsets.MonthBegin(1), pd.Timestamp("2026-12-22", tz="UTC")); H = np.arange(int(m0.timestamp()), int(m1.timestamp()), 3600); t0 = time.time()
+    with cf.ThreadPoolExecutor(6) as ex: R = [r for x in ex.map(one, H) for r in x]
+    D = pd.DataFrame(R, columns=["t", "e", "iv", "ivm", "n"]); D.to_parquet(f"pub/{CCY}_{MON}.parquet", index=False); print(f"  h0 {CCY} {MON} hours {len(H)} with data {D['t'].nunique()} rows {len(D)} {time.time()-t0:.0f}s", flush=True)
+print("done")
