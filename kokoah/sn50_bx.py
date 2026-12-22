@@ -125,6 +125,78 @@ try:
     out["rules"] = rules
 except Exception as e:
     out["rules_err"] = repr(e)[:300]
+
+
+# Our real credits per 12 h block, and which model our published forecasts came from. The new model (2026-12-22, package v2)
+# sends exact quantiles, so its counts are mirror images left and right of zero; the previous model (used only when the new one
+# fails, "NF_FAIL" in the server log) sends random paths. Mean asymmetry over the four horizons: new < 0.042, previous > 0.05.
+def our_blocks(rows, uid, n=8):
+    res = {}
+    for pot in sorted({str(r.get("pot")) for r in rows}):
+        pr = [r for r in rows if str(r.get("pot")) == pot]
+        last = sorted({r["block_start"] for r in pr})[-n:]
+        out_ = []
+        for b in last:
+            br = [r for r in pr if r["block_start"] == b and r.get("credit") is not None]
+            me = [r for r in br if r.get("uid") == uid]
+            if not br:
+                continue
+            best = max(br, key=lambda r: r["credit"])
+            c = me[0]["credit"] if me else None
+            out_.append({"block": br[0].get("block_start_utc"), "status": br[0].get("status"), "credit": None if c is None else round(float(c), 3),
+                         "rank": None if c is None else 1 + sum(1 for r in br if r["credit"] > c), "players": len(br),
+                         "best_uid": best.get("uid"), "best_credit": round(float(best["credit"]), 3)})
+        res[pot] = out_
+    return res
+
+
+def model_share(df, horizons):
+    """{rounds, new_model, previous_model, previous_by_asset} from the binned counts of our key"""
+    import numpy as np
+    if not len(df):
+        return {"rounds": 0}
+    a = []
+    for h in horizons:
+        c = df[[f"h{h}_b{b:02d}" for b in range(32)]].to_numpy(float)
+        left, right = c[:, 1:15], c[:, 30:16:-1]
+        a.append(np.abs(left - right).sum(1) / np.maximum((left + right).sum(1), 1))
+    old = np.mean(a, axis=0) > 0.045
+    return {"rounds": int(len(df)), "new_model": int((~old).sum()), "previous_model": int(old.sum()),
+            "previous_by_asset": {k: int(v) for k, v in df["asset"][old].value_counts().items()}}
+
+
+def live_model(uid_hotkey=HK, days_back=5):
+    import datetime as dt
+    import io
+    import urllib.error
+    import pyarrow.parquet as pq
+    res = {}
+    for comp, hs in (("1h", (5, 15, 30, 60)), ("24h", (5, 30, 180, 1440))):
+        for k in range(days_back):
+            d = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=k)).strftime("%Y-%m-%d")
+            try:
+                raw = urllib.request.urlopen(B.replace("latest/", "") + f"bx_pot_credit/binned/competition={comp}/date={d}/counts.parquet", timeout=180).read()
+            except urllib.error.HTTPError:
+                continue
+            t = pq.read_table(io.BytesIO(raw)).to_pandas()
+            res[comp] = {"date": d, **model_share(t[t["hotkey"] == uid_hotkey].reset_index(drop=True), hs)}
+            break
+        else:
+            res[comp] = {"err": f"no published forecasts in the last {days_back} days"}
+    return res
+
+
+if __name__ == "__main__":
+    try:
+        raw = urllib.request.urlopen(B.replace("latest/", "") + "bx_pot_credit/blocks.parquet", timeout=120).read()
+        out["our_blocks"] = our_blocks(pq.read_table(io.BytesIO(raw), columns=["pot", "block_start", "block_start_utc", "status", "uid", "credit"]).to_pylist(), out.get("uid"))
+    except Exception as e:
+        out["our_blocks_err"] = repr(e)[:300]
+    try:
+        out["live_model"] = live_model()
+    except Exception as e:
+        out["live_model_err"] = repr(e)[:300]
+
 os.makedirs("stats", exist_ok=True)
 json.dump(out, open("stats/sn50_bx.json", "w"), default=str)
 print("SN50BX", json.dumps(out, default=str)[:3000])

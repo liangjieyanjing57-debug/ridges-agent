@@ -122,7 +122,7 @@ def summarise(d):
     res["pots"] = [{k: r.get(k) for k in ("pot", "credit_trailing", "debt", "v", "ramp", "pot_weight", "contribution",
                                           "final_weight")} for r in bx.get("pot_rows") or []]
     res["push_coverage_1h_60min"] = bx.get("push_coverage_1h_60min")
-    for k in ("bx_leaderboard_err", "pot_credit_err", "coverage_err"):
+    for k in ("bx_leaderboard_err", "pot_credit_err", "coverage_err", "our_blocks_err", "live_model_err"):
         if k in bx:
             res[k] = bx[k]
     return res
@@ -131,4 +131,6 @@ def summarise(d):
 if __name__ == "__main__":
     latest = load_latest()
     print("SN50CHECK", json.dumps(summarise(latest), ensure_ascii=False, default=str))
+    b = latest.get("sn50_bx.json") or {}
+    print("SN50MODEL", json.dumps({"our_blocks": b.get("our_blocks"), "live_model": b.get("live_model")}, ensure_ascii=False, default=str))
     print("SN50RULES", json.dumps(rules_check(latest.get("sn50_bx.json"), load_prev()), ensure_ascii=False, default=str))

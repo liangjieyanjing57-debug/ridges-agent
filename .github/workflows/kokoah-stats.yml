@@ -26,7 +26,7 @@ jobs:
       - run: python kokoah/sn11_hourly.py
         continue-on-error: true
         timeout-minutes: 6
-      - run: pip install -q pyarrow
+      - run: pip install -q pyarrow pandas
         continue-on-error: true
       - run: python kokoah/sn50_bx.py
         continue-on-error: true
