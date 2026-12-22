@@ -10,6 +10,13 @@ A = '''cd $HOME/synth-subnet && PYTHONPATH=. .venv/bin/python - <<'PY'
 import json, time, push_miner as P
 T = int(time.time() // 60 * 60); si, js = P.build("1h", "ETH", T); print("answer with", len(json.loads(js)), "entries")
 PY'''
+print("=========== damaged cache files: version 3 itself must still answer"); sh("""cd $HOME && ls .synth_nf3 | tr '\\n' ' '; for f in BTC.parquet BTC_blocks.parquet SOL_blocks.parquet; do echo broken > .synth_nf3/$f; done; cd synth-subnet && PYTHONPATH=. .venv/bin/python - <<'PY'
+import time
+from synth.miner import live_sim as S
+import push_miner as P
+for a in ("BTC", "SOL"): t = time.time(); x = S._nf3_paths(a, P.iso(int(time.time() // 60 * 60)), 60, 3600); print("version 3 answers", a, x.shape, f"{time.time() - t:.0f}s")
+PY
+ls .synth_nf3 2>/dev/null; ls $HOME/.synth_nf3 | grep -c tmp || true""")
 print("=========== back to version 3 with the printed command"); sh("cd $HOME/synth-subnet && cp -p synth/miner/backup_before_nf31/engine.py synth/miner/backup_before_nf31/live.py synth/miner/nf3/"); sh(L); sh(A)
 print("=========== broken update: the previous files must come back"); b = open(U).read(); k = b.index('echo "== 5/6'); open("broken31.sh", "w").write(b[:k] + 'echo "raise RuntimeError(1)" >> "$D/nf3/engine.py"\n' + b[k:]); rc = sh("bash " + os.path.abspath("broken31.sh"), ok=False, show=30); print("exit code", rc); sh(L); sh(A)
 print("done")
