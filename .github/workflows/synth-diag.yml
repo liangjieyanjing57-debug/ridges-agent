@@ -1,0 +1,74 @@
+# One offline replay with a recorder of intermediate numbers (no source text); the result is pushed encrypted to branch diag-<tag>.
+name: synth-diag
+on:
+  push:
+    branches: [main]
+    paths: [synth/DIAG.json]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      jobs: ${{ steps.p.outputs.jobs }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: p
+        run: echo "jobs=$(python3 -c 'import json;print(json.dumps(json.load(open("synth/DIAG.json"))))')" >> "$GITHUB_OUTPUT"
+  diag:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 200
+    strategy:
+      fail-fast: false
+      matrix:
+        job: ${{ fromJson(needs.plan.outputs.jobs) }}
+    env:
+      POT: ${{ matrix.job.pot }}
+      BLOCKS: ${{ matrix.job.block }}
+      LOOKBACK: "10"
+      BINANCE_API_HOST: https://data-api.binance.vision
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q numpy pandas pyarrow
+      - name: decrypt scoring code
+        env:
+          KEY: ${{ secrets.SN50_VENDOR_KEY }}
+        run: |
+          [ -n "$KEY" ] || { echo "secret SN50_VENDOR_KEY is not set"; exit 1; }
+          mkdir -p "$RUNNER_TEMP/vendor"
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in synth/vendor.enc -pass env:KEY | tar xz -C "$RUNNER_TEMP/vendor"
+      - name: fetch public data
+        run: python synth/replay_data.py
+      - name: build
+        run: python -I synth/replay_drive.py build --vendor "$RUNNER_TEMP/vendor" --data "$PWD/replay_data" --work "$PWD/work" --pot "$POT" --blocks "$BLOCKS"
+      - name: score with recorder
+        env:
+          BX_MIX_WORKERS: ${{ matrix.job.workers }}
+          DIAG_KEEP: ${{ matrix.job.keep }}
+          DIAG_MAX: ${{ matrix.job.max }}
+        run: |
+          python -I synth/diag.py "$RUNNER_TEMP/diag.npz" score --vendor "$RUNNER_TEMP/vendor" --work "$PWD/work" --pot "$POT" --block "$BLOCKS" \
+            --variant "${{ matrix.job.variant }}" --model-dir "$PWD/synth" --data "$PWD/replay_data" > "$RUNNER_TEMP/score.log" 2>&1 || true
+          grep -E "OURS|scored in|credit vs published|^diag:|Error" "$RUNNER_TEMP/score.log" | cut -c1-300 || true
+      - name: publish encrypted
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir out && cd out
+          openssl rand -hex 32 > ../k
+          openssl enc -aes-256-cbc -pbkdf2 -in "$RUNNER_TEMP/diag.npz" -out diag.enc -pass file:../k
+          openssl pkeyutl -encrypt -pubin -inkey ../synth/diag_pub.pem -in ../k -out k.enc; rm -f ../k
+          split -b 45m diag.enc diag.enc. && rm diag.enc; ls -la
+          BR="diag-${{ matrix.job.tag }}"
+          git init -q -b "$BR"; git config user.email "actions@github.com"; git config user.name "diag"
+          git add -A && git commit -qm "encrypted numbers of one replay"
+          git push -qf "https://x-access-token:${TOKEN}@github.com/${{ github.repository }}" "$BR"
