@@ -1,42 +1,11 @@
 [
  {
-  "name": "kraken PF_XBTUSD",
+  "name": "gatehist",
   "micro": "0",
   "torch": "0",
   "env": {
    "POT": "1h",
-   "SCRIPT": "krakenhist.py",
-   "SYM": "PF_XBTUSD"
-  }
- },
- {
-  "name": "kraken PF_ETHUSD",
-  "micro": "0",
-  "torch": "0",
-  "env": {
-   "POT": "1h",
-   "SCRIPT": "krakenhist.py",
-   "SYM": "PF_ETHUSD"
-  }
- },
- {
-  "name": "kraken PF_SOLUSD",
-  "micro": "0",
-  "torch": "0",
-  "env": {
-   "POT": "1h",
-   "SCRIPT": "krakenhist.py",
-   "SYM": "PF_SOLUSD"
-  }
- },
- {
-  "name": "kraken PF_XRPUSD",
-  "micro": "0",
-  "torch": "0",
-  "env": {
-   "POT": "1h",
-   "SCRIPT": "krakenhist.py",
-   "SYM": "PF_XRPUSD"
+   "SCRIPT": "gatehist.py"
   }
  }
 ]
