@@ -1,11 +1,11 @@
 [
  {
-  "name": "xvenue",
+  "name": "hlpub",
   "micro": "0",
   "torch": "0",
   "env": {
-   "POT": "1h",
-   "SCRIPT": "xvenue.py"
+   "POT": "24h_eq",
+   "SCRIPT": "hlpub.py"
   }
  }
 ]
