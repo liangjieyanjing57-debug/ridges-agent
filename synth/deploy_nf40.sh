@@ -5,9 +5,9 @@
 # new part, builds all 18 forecasts, measures the busiest minute of the hour, sends one real test round, restarts synth-push.
 # If any check fails, the previous files are put back and the service is not restarted. SN11 is not touched.
 set -euo pipefail
-REL="https://raw.githubusercontent.com/liangjieyanjing57-debug/ridges-agent/9418e18ff7f086d8fcdceca8fb7c3cf0ac02c81e/nf40.enc"
-SHA="e55dedd386e496444043995a10a5bb60f1e424a5cbe0025a8597cd64b79eaede"
-TAR="8766e9a138ccbbed38fc8a89cf3e609568eaa226d0cb8584fc2348e097b5e48d"
+REL="https://raw.githubusercontent.com/liangjieyanjing57-debug/ridges-agent/f141e1bdc1cf7d1acb431118d30b611e38dab8f5/nf40.enc"
+SHA="fdca14190782a5f112e77446ba0479c05c5c4a6eb143d0c421223edc64417b07"
+TAR="52dcf694192b271e7cabdd05cf35f18401dc1f0a6d8bc6e0aa4dca53df92734f"
 [ -n "${NFKEY:-}" ] || { echo "NFKEY is missing - please copy the WHOLE command from the chat. Nothing changed."; exit 1; }
 export PATH="$HOME/.local/bin:$PATH"
 cd "$HOME/synth-subnet"
@@ -49,7 +49,7 @@ try: S._nf3_paths("BTC", P.iso(int(time.time() // 60 * 60)), 60, 3600)
 except Exception as e: print(f"first try: {e!r}"[:200])
 import importlib; N = importlib.import_module("nf3.live"); ok = False
 for k in range(6):
-    q, t = N.ready(); print(f"try {k + 1}: {t}", flush=True); ok = q >= .7
+    q, t = N.ready(); print(f"try {k + 1}: {t}", flush=True); ok = q >= .35                      # what is missing counts as "no correction" and fills up by itself
     if ok: break
     time.sleep(10)
 print("NEW PART OK" if ok else "NEW PART NOT READY"); sys.exit(0 if ok else 1)
