@@ -1,10 +1,7 @@
 numpy
 requests
-zarr>=3
+numcodecs
 fsspec
-gcsfs
 aiohttp
 h5py
-netCDF4
-xarray
 eccodes

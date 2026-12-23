@@ -1,0 +1,39 @@
+# Public weather data only (no keys). Triggered by editing lab/ROUNDS.
+name: w-rounds
+on:
+  push:
+    branches: [main]
+    paths: [lab/ROUNDS]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        r: ["2026111000", "2026111500", "2026112000", "2026112400", "2026112800", "2026120100"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            lab
+            kokoah
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q numpy requests
+      - run: |
+          cd lab; test -f req.txt && pip install -q -r req.txt; cd ..
+          python lab/w3.py ${{ matrix.r }} 2>&1 | tee run.log
+      - name: Save on the data branch
+        if: always()
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p out; cp run.log out/ 2>/dev/null
+          tar czf /tmp/w.tgz out
+          bash kokoah/ci_save.sh /tmp/w.tgz lab/r_${{ matrix.r }}.tgz
