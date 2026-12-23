@@ -1,0 +1,63 @@
+# Public weather data only (no keys). Triggered by editing lab/WALK.
+name: w-walk
+on:
+  push:
+    branches: [main]
+    paths: [lab/WALK]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  cells:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 9
+      matrix:
+        r: ["2026100800", "2026101100", "2026101400", "2026101700", "2026102000", "2026102300", "2026102600", "2026102900", "2026110100", "2026110400", "2026110700", "2026111000", "2026111300", "2026111600", "2026111900", "2026112200", "2026112500", "2026112800"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            lab
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q -r lab/req.txt
+      - run: python lab/w4.py ${{ matrix.r }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cells-${{ matrix.r }}
+          path: cells_*.npz
+          retention-days: 14
+          compression-level: 0
+  walk:
+    needs: cells
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            lab
+            kokoah
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q numpy
+      - uses: actions/download-artifact@v4
+        with:
+          path: cells
+      - run: python lab/w5.py cells 2>&1 | tee run.log
+      - name: Save on the data branch
+        if: always()
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p out; cp run.log out/ 2>/dev/null
+          tar czf /tmp/w.tgz out
+          bash kokoah/ci_save.sh /tmp/w.tgz lab/walk.tgz
