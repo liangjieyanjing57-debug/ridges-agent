@@ -1,0 +1,36 @@
+# Log of public market data without a public history (no scoring code, no secrets): several five-hour pieces one after the other.
+name: synth-log
+on:
+  push:
+    branches: [main]
+    paths: [synth/LOG]
+permissions:
+  contents: write
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 345
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        part: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q numpy pandas pyarrow
+      - env:
+          MINUTES: "325"
+        run: python -u synth/lab/livelog.py
+      - if: always()
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BR: log-${{ matrix.part }}
+        run: |
+          [ -d pub ] && [ -n "$(ls pub)" ] || exit 0
+          cd pub; git init -q -b "$BR"; git config user.email "actions@github.com"; git config user.name "lab"
+          git add -A && git commit -qm "research log $BR"; git push -qf "https://x-access-token:${TOKEN}@github.com/${{ github.repository }}" "$BR"
