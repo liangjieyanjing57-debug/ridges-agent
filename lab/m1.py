@@ -20,12 +20,16 @@ SUB = [{"type": "bbo", "coin": m["coin"]} for m in M] + [{"type": "activeAssetCt
 SUB += [{"type": "trades", "coin": m["coin"]} for m in sorted(M, key=lambda m: m["vol"]) if m["dex"] != "main"][:max(0, 990 - len(SUB))]
 print("subscriptions", len(SUB), flush=True)
 Q, C, T = [], [], []; LQ, LC, SQ, SC = {}, {}, {}, {}; part = 0
+BK = np.array([20, 50, 100, 300, 1000.0])
 def flush():
     global Q, C, T, part
     if not Q: return
     q = np.array(Q, float); c = np.array(C, float) if C else np.zeros((0, 5)); t = np.array(T, float) if T else np.zeros((0, 5)); Q, C, T = [], [], []
-    np.savez_compressed("pub/p%03d.npz" % part, qt=q[:, 0].astype(np.int32), qi=q[:, 1].astype(np.int16), q=q[:, 2:].astype(np.float32), qp=q[:, 2:4], ct=c[:, 0].astype(np.int32), ci=c[:, 1].astype(np.int16), c=c[:, 2:], tt=t[:, 0].astype(np.int32), ti=t[:, 1].astype(np.int16), tr=t[:, 2:])
-    print(time.strftime("%H:%M:%S"), "part", part, len(q), len(c), len(t), os.path.getsize("pub/p%03d.npz" % part), flush=True); part += 1
+    f = "pub/p%03d.npz" % part
+    np.savez_compressed(f, qt=q[:, 0].astype(np.int32), qi=q[:, 1].astype(np.int16), qb=q[:, 2].astype(np.float32), qa=q[:, 3].astype(np.float32), qs=q[:, 4:6].astype(np.uint8),
+                        ct=c[:, 0].astype(np.int32), ci=c[:, 1].astype(np.int16), co=c[:, 2].astype(np.float32), cm=c[:, 3].astype(np.float32), cf=c[:, 4].astype(np.float32),
+                        tt=t[:, 0].astype(np.int32), ti=t[:, 1].astype(np.int16), tp=t[:, 2].astype(np.float32), tz=(t[:, 3] * t[:, 4]).astype(np.float32))
+    print(time.strftime("%H:%M:%S"), "part", part, len(q), len(c), len(t), os.path.getsize(f), flush=True); part += 1
 def on(m):
     ch, d = m.get("channel"), m.get("data")
     if ch == "bbo" and d["coin"] in IX:
@@ -52,14 +56,16 @@ async def feed(end):
                     if time.time() - last > 40: await ws.send('{"method":"ping"}'); last = time.time()
         except Exception as e: print("ws", repr(e)[:150], flush=True); await asyncio.sleep(3)
 async def tick(end):
-    nxt = time.time() + 600
+    nxt = time.time() + 1800
     while time.time() < end:
         await asyncio.sleep(STEP - time.time() % STEP); t = int(time.time())
-        for i, v in list(LQ.items()):
+        for i, (b, a, x, y) in list(LQ.items()):
+            v = (b, a, int(np.searchsorted(BK, x * b)), int(np.searchsorted(BK, y * a)))
             if SQ.get(i) != v: SQ[i] = v; Q.append((t, i) + v)
-        for i, v in list(LC.items()):
-            if SC.get(i) != v: SC[i] = v; C.append((t, i) + v)
-        if time.time() > nxt: flush(); nxt += 600
+        for i, (o, m, f) in list(LC.items()):
+            z = SC.get(i)
+            if z is None or t - z[0] >= 600 or abs(o - z[1]) > 0.5e-4 * o or abs(m - z[2]) > 2e-4 * m: SC[i] = (t, o, m); C.append((t, i, o, m, f))
+        if time.time() > nxt: flush(); nxt += 1800
 async def main():
     end = time.time() + MIN * 60; await asyncio.gather(feed(end), tick(end)); flush()
 asyncio.run(main())
