@@ -4,8 +4,8 @@ Usage: cand8.py hist PART PARTS | cand8.py blocks PART PARTS"""
 import asyncio, hashlib, json, os, sys, time, collections
 
 MODE, PART, PARTS = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
-NETS = [int(x) for x in os.environ.get("NETS", "1,15,17,18,21,34,47,56,76,91,97,98,99,107,116,120,121,133,40,26").split(",")]
-DAYS = float(os.environ.get("DAYS", "45")); STEP = float(os.environ.get("STEP", "0.5"))
+NETS = [int(x) for x in os.environ.get("NETS", "0").split(",")]
+DAYS = float(os.environ.get("DAYS", "42")); STEP = float(os.environ.get("STEP", "0.5"))
 SCAN_DAYS = float(os.environ.get("SCAN_DAYS", "3.2"))
 BURN_NETS = {int(x) for x in os.environ.get("BURN_NETS", "133,99,121,15,91").split(",")}
 PER_DAY = 7200
@@ -42,7 +42,8 @@ async def hist():
             try:
                 p = await asyncio.wait_for(snap.read("tao_usd_price"), 60); usd = p.get("feed_usd") or p.get("accepted_usd")
             except Exception: usd = None
-            sem = asyncio.Semaphore(5)
+            sem = asyncio.Semaphore(6)
+            nets = NETS if NETS != [0] else sorted(int(k) for k in prices.keys() if int(k) != 0)
             async def one(n):
                 async with sem:
                     for a in range(3):
@@ -51,6 +52,7 @@ async def hist():
                         except Exception as e:
                             err = repr(e)[:120]; await asyncio.sleep(5 + 10 * a)
                     else: return {"t": t, "n": n, "err": err}
+                if mg is None: return {"t": t, "n": n, "err": "none"}
                 g = mg.get
                 em = [f(x) / 1e9 for x in (g("emission") or [])]; inc = [f(x) for x in (g("incentives") or [])]
                 reg = [int(f(x)) for x in (g("block_at_registration") or [])]
@@ -67,7 +69,7 @@ async def hist():
                 young = sum(1 for r in reg if block - r < PER_DAY)
                 return {"t": t, "b": block, "n": n, "px": f(prices.get(n)), "usd": usd, "uids": len(em), "reg1d": young,
                         "burn": f(g("burn")), "top": [[a, round(d[0], 4), d[1], round(d[2], 2)] for a, d in top]}
-            for r in await asyncio.gather(*[one(n) for n in NETS]): out.write(json.dumps(r) + "\n")
+            for r in await asyncio.gather(*[one(n) for n in nets]): out.write(json.dumps(r) + "\n")
             out.flush(); print(f"t={t} block={block} {time.time()-t0:.0f}s", flush=True)
             if time.time() - t0 > 45 * 60: print("time budget"); break
     out.close()

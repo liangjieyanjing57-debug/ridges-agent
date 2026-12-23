@@ -15,7 +15,7 @@ jobs:
       fail-fast: false
       max-parallel: 8
       matrix:
-        job: ["hist 0 4", "hist 1 4", "hist 2 4", "hist 3 4", "blocks 0 4", "blocks 1 4", "blocks 2 4", "blocks 3 4"]
+        job: ["hist 0 8", "hist 1 8", "hist 2 8", "hist 3 8", "hist 4 8", "hist 5 8", "hist 6 8", "hist 7 8"]
     steps:
       - uses: actions/checkout@v4
         with:
