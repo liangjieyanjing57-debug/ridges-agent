@@ -1,11 +1,188 @@
 [
  {
-  "name": "hlpub",
+  "name": "dvolhist",
   "micro": "0",
   "torch": "0",
   "env": {
-   "POT": "24h_eq",
-   "SCRIPT": "hlpub.py"
+   "POT": "1h",
+   "SCRIPT": "opttr.py",
+   "MODE": "dvol"
+  }
+ },
+ {
+  "name": "optt BTC 0",
+  "micro": "0",
+  "torch": "0",
+  "env": {
+   "POT": "1h",
+   "SCRIPT": "opttr.py",
+   "CCY": "BTC",
+   "MONTHS": "2024-06,2025-02,2025-10,2026-06"
+  }
+ },
+ {
+  "name": "optt BTC 1",
+  "micro": "0",
+  "torch": "0",
+  "env": {
+   "POT": "1h",
+   "SCRIPT": "opttr.py",
+   "CCY": "BTC",
+   "MONTHS": "2024-07,2025-03,2025-11,2026-07"
+  }
+ },
+ {
+  "name": "optt BTC 2",
+  "micro": "0",
+  "torch": "0",
+  "env": {
+   "POT": "1h",
+   "SCRIPT": "opttr.py",
+   "CCY": "BTC",
+   "MONTHS": "2024-08,2025-04,2025-12,2026-08"
+  }
+ },
+ {
+  "name": "optt BTC 3",
+  "micro": "0",
+  "torch": "0",
+  "env": {
+   "POT": "1h",
+   "SCRIPT": "opttr.py",
+   "CCY": "BTC",
+   "MONTHS": "2024-09,2025-05,2026-01,2026-09"
+  }
+ },
+ {
+  "name": "optt BTC 4",
+  "micro": "0",
+  "torch": "0",
+  "env": {
+   "POT": "1h",
+   "SCRIPT": "opttr.py",
+   "CCY": "BTC",
+   "MONTHS": "2024-10,2025-06,2026-02,2026-10"
+  }
+ },
+ {
+  "name": "optt BTC 5",
+  "micro": "0",
+  "torch": "0",
+  "env": {
+   "POT": "1h",
+   "SCRIPT": "opttr.py",
+   "CCY": "BTC",
+   "MONTHS": "2024-11,2025-07,2026-03,2026-11"
+  }
+ },
+ {
+  "name": "optt BTC 6",
+  "micro": "0",
+  "torch": "0",
+  "env": {
+   "POT": "1h",
+   "SCRIPT": "opttr.py",
+   "CCY": "BTC",
+   "MONTHS": "2024-12,2025-08,2026-04,2026-12"
+  }
+ },
+ {
+  "name": "optt BTC 7",
+  "micro": "0",
+  "torch": "0",
+  "env": {
+   "POT": "1h",
+   "SCRIPT": "opttr.py",
+   "CCY": "BTC",
+   "MONTHS": "2025-01,2025-09,2026-05"
+  }
+ },
+ {
+  "name": "optt ETH 0",
+  "micro": "0",
+  "torch": "0",
+  "env": {
+   "POT": "1h",
+   "SCRIPT": "opttr.py",
+   "CCY": "ETH",
+   "MONTHS": "2024-06,2025-02,2025-10,2026-06"
+  }
+ },
+ {
+  "name": "optt ETH 1",
+  "micro": "0",
+  "torch": "0",
+  "env": {
+   "POT": "1h",
+   "SCRIPT": "opttr.py",
+   "CCY": "ETH",
+   "MONTHS": "2024-07,2025-03,2025-11,2026-07"
+  }
+ },
+ {
+  "name": "optt ETH 2",
+  "micro": "0",
+  "torch": "0",
+  "env": {
+   "POT": "1h",
+   "SCRIPT": "opttr.py",
+   "CCY": "ETH",
+   "MONTHS": "2024-08,2025-04,2025-12,2026-08"
+  }
+ },
+ {
+  "name": "optt ETH 3",
+  "micro": "0",
+  "torch": "0",
+  "env": {
+   "POT": "1h",
+   "SCRIPT": "opttr.py",
+   "CCY": "ETH",
+   "MONTHS": "2024-09,2025-05,2026-01,2026-09"
+  }
+ },
+ {
+  "name": "optt ETH 4",
+  "micro": "0",
+  "torch": "0",
+  "env": {
+   "POT": "1h",
+   "SCRIPT": "opttr.py",
+   "CCY": "ETH",
+   "MONTHS": "2024-10,2025-06,2026-02,2026-10"
+  }
+ },
+ {
+  "name": "optt ETH 5",
+  "micro": "0",
+  "torch": "0",
+  "env": {
+   "POT": "1h",
+   "SCRIPT": "opttr.py",
+   "CCY": "ETH",
+   "MONTHS": "2024-11,2025-07,2026-03,2026-11"
+  }
+ },
+ {
+  "name": "optt ETH 6",
+  "micro": "0",
+  "torch": "0",
+  "env": {
+   "POT": "1h",
+   "SCRIPT": "opttr.py",
+   "CCY": "ETH",
+   "MONTHS": "2024-12,2025-08,2026-04,2026-12"
+  }
+ },
+ {
+  "name": "optt ETH 7",
+  "micro": "0",
+  "torch": "0",
+  "env": {
+   "POT": "1h",
+   "SCRIPT": "opttr.py",
+   "CCY": "ETH",
+   "MONTHS": "2025-01,2025-09,2026-05"
   }
  }
 ]
