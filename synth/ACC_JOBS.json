@@ -1,11 +1,24 @@
 [
  {
-  "name": "gatehist",
+  "name": "cgtest",
   "micro": "0",
   "torch": "0",
   "env": {
    "POT": "1h",
-   "SCRIPT": "gatehist.py"
+   "SCRIPT": "cglog.py",
+   "MINUTES": "4",
+   "STEP": "30"
+  }
+ },
+ {
+  "name": "cglog",
+  "micro": "0",
+  "torch": "0",
+  "env": {
+   "POT": "1h",
+   "SCRIPT": "cglog.py",
+   "MINUTES": "318",
+   "STEP": "60"
   }
  }
 ]
