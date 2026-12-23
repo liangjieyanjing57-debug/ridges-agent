@@ -43,7 +43,7 @@ if [ "$CMD" = copy ]; then
   rsync -a -e "$SSH" "$R:$W/hotkeys/$HK" "$H/$W/hotkeys/"; rsync -a -e "$SSH" "$R:$W/hotkeys/${HK}pub.txt" "$H/$W/hotkeys/" 2>/dev/null || true; rsync -a -e "$SSH" "$R:$W/coldkeypub.txt" "$H/$W/"; chmod 600 $H/$W/hotkeys/$HK
   [ ! -e $H/$W/coldkey ] || { echo "STOP: a coldkey file is here - delete it: rm $H/$W/coldkey"; exit 1; }
   cd $H/synth-subnet
-  .venv/bin/python -c "import numpy, pandas, scipy, requests, bittensor_wallet" 2>/dev/null || { echo "(python packages are installed again)"; export PATH="$H/.local/bin:$PATH"; command -v uv >/dev/null || curl -LsSf https://astral.sh/uv/install.sh | sh; rm -rf .venv; uv sync -q; }
+  .venv/bin/python -c "import numpy, pandas, pyarrow, scipy, requests, bittensor_wallet" 2>/dev/null || { echo "(python packages are installed again)"; export PATH="$H/.local/bin:$PATH"; command -v uv >/dev/null || curl -LsSf https://astral.sh/uv/install.sh | sh; rm -rf .venv; uv sync -q; uv pip install -q --python .venv/bin/python pyarrow; }
   echo "== 4/4 build all 18 forecasts here, nothing is sent (about three minutes)"
   PYTHONPATH=. .venv/bin/python -u - <<'PY'
 import json, resource, sys, time
