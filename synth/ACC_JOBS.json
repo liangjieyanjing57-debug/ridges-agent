@@ -1,51 +1,42 @@
 [
  {
-  "name": "depth BTCUSDT",
+  "name": "kraken PF_XBTUSD",
   "micro": "0",
   "torch": "0",
   "env": {
    "POT": "1h",
-   "SCRIPT": "depthhist.py",
-   "SYM": "BTCUSDT"
+   "SCRIPT": "krakenhist.py",
+   "SYM": "PF_XBTUSD"
   }
  },
  {
-  "name": "depth ETHUSDT",
+  "name": "kraken PF_ETHUSD",
   "micro": "0",
   "torch": "0",
   "env": {
    "POT": "1h",
-   "SCRIPT": "depthhist.py",
-   "SYM": "ETHUSDT"
+   "SCRIPT": "krakenhist.py",
+   "SYM": "PF_ETHUSD"
   }
  },
  {
-  "name": "depth SOLUSDT",
+  "name": "kraken PF_SOLUSD",
   "micro": "0",
   "torch": "0",
   "env": {
    "POT": "1h",
-   "SCRIPT": "depthhist.py",
-   "SYM": "SOLUSDT"
+   "SCRIPT": "krakenhist.py",
+   "SYM": "PF_SOLUSD"
   }
  },
  {
-  "name": "depth XRPUSDT",
+  "name": "kraken PF_XRPUSD",
   "micro": "0",
   "torch": "0",
   "env": {
    "POT": "1h",
-   "SCRIPT": "depthhist.py",
-   "SYM": "XRPUSDT"
-  }
- },
- {
-  "name": "apitest",
-  "micro": "0",
-  "torch": "0",
-  "env": {
-   "POT": "1h",
-   "SCRIPT": "apitest.py"
+   "SCRIPT": "krakenhist.py",
+   "SYM": "PF_XRPUSD"
   }
  }
 ]
