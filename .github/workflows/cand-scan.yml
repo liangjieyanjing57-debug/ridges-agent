@@ -1,0 +1,36 @@
+# Public chain data for a few subnets (no keys). Triggered by editing kokoah/CAND8.
+name: cand-scan
+on:
+  push:
+    branches: [main]
+    paths: [kokoah/CAND8]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        job: ["hist 0 4", "hist 1 4", "hist 2 4", "hist 3 4", "blocks 0 4", "blocks 1 4", "blocks 2 4", "blocks 3 4"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: kokoah
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q bittensor==11.3.8 websockets
+      - run: python kokoah/cand8.py ${{ matrix.job }}
+      - name: Save on the data branch
+        if: always()
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          n="$(echo '${{ matrix.job }}' | tr ' ' '-')"
+          tar czf "/tmp/c8-$n.tgz" stats
+          bash kokoah/ci_save.sh "/tmp/c8-$n.tgz" "cand8/$n.tgz"
