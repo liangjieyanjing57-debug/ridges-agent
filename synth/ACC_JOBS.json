@@ -1,1 +1,62 @@
-[{"name":"pubdata","micro":"0","torch":"0","env":{"POT":"1h","SCRIPT":"pubdata.py","DAYS_S":"4","RUN":"1223a"}}]
+[
+ {
+  "name": "futhist BTCUSDT",
+  "micro": "0",
+  "torch": "0",
+  "env": {
+   "POT": "1h",
+   "SCRIPT": "futhist.py",
+   "SYM": "BTCUSDT"
+  }
+ },
+ {
+  "name": "futhist ETHUSDT",
+  "micro": "0",
+  "torch": "0",
+  "env": {
+   "POT": "1h",
+   "SCRIPT": "futhist.py",
+   "SYM": "ETHUSDT"
+  }
+ },
+ {
+  "name": "futhist SOLUSDT",
+  "micro": "0",
+  "torch": "0",
+  "env": {
+   "POT": "1h",
+   "SCRIPT": "futhist.py",
+   "SYM": "SOLUSDT"
+  }
+ },
+ {
+  "name": "futhist XRPUSDT",
+  "micro": "0",
+  "torch": "0",
+  "env": {
+   "POT": "1h",
+   "SCRIPT": "futhist.py",
+   "SYM": "XRPUSDT"
+  }
+ },
+ {
+  "name": "futhist BTCBVOLUSDT",
+  "micro": "0",
+  "torch": "0",
+  "env": {
+   "POT": "1h",
+   "SCRIPT": "futhist.py",
+   "SYM": "BTCBVOLUSDT"
+  }
+ },
+ {
+  "name": "futhist ETHBVOLUSDT",
+  "micro": "0",
+  "torch": "0",
+  "env": {
+   "POT": "1h",
+   "SCRIPT": "futhist.py",
+   "SYM": "ETHBVOLUSDT"
+  }
+ }
+]
