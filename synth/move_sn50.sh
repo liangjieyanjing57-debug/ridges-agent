@@ -20,6 +20,7 @@ if [ "$CMD" = prepare ]; then
   [ "$(free -m | awk '/^Mem/{print $2}')" -ge 7000 ] || [ -n "$(swapon --show)" ] || { fallocate -l 2G /swapfile && chmod 600 /swapfile && mkswap -q /swapfile && swapon /swapfile && echo "/swapfile none swap sw 0 0" >> /etc/fstab; }
   timedatectl set-ntp true 2>/dev/null || true
   [ -f $H/.ssh/id_ed25519 ] || sudo -u ubuntu ssh-keygen -q -t ed25519 -N "" -C sn50-move -f $H/.ssh/id_ed25519
+  chmod 600 $H/.ssh/id_ed25519                                                            # some images give new files wider rights (default ACLs)
   install -m 755 -o ubuntu -g ubuntu "$0" $H/move_sn50.sh
   echo; echo "== PREPARED. Paste this ONE line on the OLD server ($OLD):"; echo
   echo "echo '$(cat $H/.ssh/id_ed25519.pub)' >> ~/.ssh/authorized_keys && echo KEY ADDED"; echo
