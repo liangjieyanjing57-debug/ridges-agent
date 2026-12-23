@@ -1,0 +1,37 @@
+# Log of public exchange data (no keys, no orders). Triggered by editing lab/MLOG: first line = minutes per piece, step seconds.
+name: m-log
+on:
+  push:
+    branches: [main]
+    paths: [lab/MLOG]
+permissions:
+  contents: write
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 345
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        part: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: lab
+          persist-credentials: false
+      - id: a
+        run: echo "args=$(head -1 lab/MLOG)" >> $GITHUB_OUTPUT; echo "n=$(sed -n 2p lab/MLOG)" >> $GITHUB_OUTPUT
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - if: fromJSON(steps.a.outputs.n) > matrix.part
+        run: pip install -q numpy websockets && python -u lab/m1.py ${{ steps.a.outputs.args }}
+      - if: always()
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BR: mlog-${{ matrix.part }}
+        run: |
+          [ -d pub ] && [ -n "$(ls pub)" ] || exit 0
+          cd pub; git init -q -b "$BR"; git config user.email "actions@github.com"; git config user.name "lab"
+          git add -A && git commit -qm "public data log $BR"; git push -qf "https://x-access-token:${TOKEN}@github.com/${{ github.repository }}" "$BR"
