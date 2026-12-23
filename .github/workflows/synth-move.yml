@@ -1,0 +1,22 @@
+# Rehearsal of synth/move_sn50.sh (SN50 alone on a small server). Triggered by editing synth/MOVE. Nothing is sent to the validator.
+name: synth-move
+on:
+  push:
+    branches: [main]
+    paths: [synth/MOVE]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: run
+        env:
+          KEY: ${{ secrets.SN50_VENDOR_KEY }}
+        run: |
+          NFKEY=$(printf '%s|nf4' "$KEY" | sha256sum | cut -c1-20); echo "::add-mask::$NFKEY"; export NFKEY; unset KEY
+          bash synth/lab/e2e_move.sh
