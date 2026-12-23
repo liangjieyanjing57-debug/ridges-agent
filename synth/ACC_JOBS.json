@@ -1,62 +1,51 @@
 [
  {
-  "name": "futhist BTCUSDT",
+  "name": "depth BTCUSDT",
   "micro": "0",
   "torch": "0",
   "env": {
    "POT": "1h",
-   "SCRIPT": "futhist.py",
+   "SCRIPT": "depthhist.py",
    "SYM": "BTCUSDT"
   }
  },
  {
-  "name": "futhist ETHUSDT",
+  "name": "depth ETHUSDT",
   "micro": "0",
   "torch": "0",
   "env": {
    "POT": "1h",
-   "SCRIPT": "futhist.py",
+   "SCRIPT": "depthhist.py",
    "SYM": "ETHUSDT"
   }
  },
  {
-  "name": "futhist SOLUSDT",
+  "name": "depth SOLUSDT",
   "micro": "0",
   "torch": "0",
   "env": {
    "POT": "1h",
-   "SCRIPT": "futhist.py",
+   "SCRIPT": "depthhist.py",
    "SYM": "SOLUSDT"
   }
  },
  {
-  "name": "futhist XRPUSDT",
+  "name": "depth XRPUSDT",
   "micro": "0",
   "torch": "0",
   "env": {
    "POT": "1h",
-   "SCRIPT": "futhist.py",
+   "SCRIPT": "depthhist.py",
    "SYM": "XRPUSDT"
   }
  },
  {
-  "name": "futhist BTCBVOLUSDT",
+  "name": "apitest",
   "micro": "0",
   "torch": "0",
   "env": {
    "POT": "1h",
-   "SCRIPT": "futhist.py",
-   "SYM": "BTCBVOLUSDT"
-  }
- },
- {
-  "name": "futhist ETHBVOLUSDT",
-  "micro": "0",
-  "torch": "0",
-  "env": {
-   "POT": "1h",
-   "SCRIPT": "futhist.py",
-   "SYM": "ETHBVOLUSDT"
+   "SCRIPT": "apitest.py"
   }
  }
 ]
