@@ -1,0 +1,15 @@
+name: mac-check
+on:
+  push:
+    branches: [main]
+    paths: ["maccheck/**", ".github/workflows/mac-check.yml"]
+permissions:
+  contents: read
+jobs:
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with: {sparse-checkout: maccheck}
+      - run: /bin/bash maccheck/test.sh 2>&1

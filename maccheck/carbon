@@ -1,0 +1,3 @@
+#!/bin/bash
+# bash ~/carbon116/carbon terms|check|send|log
+D="$HOME/carbon116"; exec caffeinate -i "$D/venv/bin/python" -B "$D/run.py" "$@"
