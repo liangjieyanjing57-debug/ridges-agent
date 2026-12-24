@@ -6,12 +6,11 @@ on:
 permissions:
   contents: read
 jobs:
-  reads:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
+  mac:
+    strategy: {fail-fast: false, matrix: {os: [macos-15, macos-26]}}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
         with: {sparse-checkout: maccheck}
-      - uses: actions/setup-python@v5
-        with: {python-version: "3.11"}
-      - run: pip install -q bittensor==11.3.8 && python maccheck/pay.py 116 5GhKqrPR 5CNWfyQt 5Gj2omie 5EFN6Nu3 5Fbw564R 5EZe6MzM 5Et1FESE 5DPBiMEc 5CY954Gk 5EFJBKjk 5H1BWq9X 5D2AQtDL
+      - run: SHORT=1 /bin/bash maccheck/test.sh 2>&1
