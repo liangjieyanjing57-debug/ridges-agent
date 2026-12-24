@@ -6,11 +6,15 @@ on:
 permissions:
   contents: read
 jobs:
-  mac:
-    strategy: {fail-fast: false, matrix: {os: [macos-26]}}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
+  reads:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with: {sparse-checkout: maccheck}
-      - run: SHORT=1 /bin/bash maccheck/test.sh 2>&1
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.11"}
+      - run: |
+          mkdir -p "$RUNNER_TEMP/code" && curl -sfL --retry 4 https://codeload.github.com/carbonphysicsai/Carbon/tar.gz/f07d0dd1fa354ed1c7517092af6a3fdfcb5634ab | tar xz -C "$RUNNER_TEMP/code" --strip-components=1
+          pip install -q --require-hashes --only-binary :all: -r maccheck/requirements-mac.txt
+          python -B maccheck/net.py "$RUNNER_TEMP/code"
