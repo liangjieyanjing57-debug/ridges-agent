@@ -127,9 +127,10 @@ except Exception as e:
     out["rules_err"] = repr(e)[:300]
 
 
-# Our real credits per 12 h block, and which model our published forecasts came from. The new model (2026-12-22, package v2)
-# sends exact quantiles, so its counts are mirror images left and right of zero; the previous model (used only when the new one
-# fails, "NF_FAIL" in the server log) sends random paths. Mean asymmetry over the four horizons: new < 0.042, previous > 0.05.
+# Our real credits per 12 h block, and which model our published forecasts came from. The new models (since 2026-12-22, package v2)
+# send exact quantiles, so their counts are mirror images left and right of zero; the previous model (used only when the newer ones
+# fail, "NF_FAIL" in the server log) sends random paths, which are uneven at every horizon. So the smallest asymmetry of the four
+# horizons decides (since 2026-12-24, before that the mean): previous model above 0.02 in more than 99 % of its rounds, new models below.
 def our_blocks(rows, uid, n=8):
     res = {}
     for pot in sorted({str(r.get("pot")) for r in rows}):
@@ -160,7 +161,7 @@ def model_share(df, horizons):
         c = df[[f"h{h}_b{b:02d}" for b in range(32)]].to_numpy(float)
         left, right = c[:, 1:15], c[:, 30:16:-1]
         a.append(np.abs(left - right).sum(1) / np.maximum((left + right).sum(1), 1))
-    old = np.mean(a, axis=0) > 0.045
+    old = np.min(a, axis=0) > 0.02
     return {"rounds": int(len(df)), "new_model": int((~old).sum()), "previous_model": int(old.sum()),
             "previous_by_asset": {k: int(v) for k, v in df["asset"][old].value_counts().items()}}
 
