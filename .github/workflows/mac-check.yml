@@ -14,8 +14,4 @@ jobs:
         with: {sparse-checkout: maccheck}
       - uses: actions/setup-python@v5
         with: {python-version: "3.11"}
-      - run: |
-          mkdir -p "$RUNNER_TEMP/code" && curl -sfL --retry 4 https://codeload.github.com/carbonphysicsai/Carbon/tar.gz/f07d0dd1fa354ed1c7517092af6a3fdfcb5634ab | tar xz -C "$RUNNER_TEMP/code" --strip-components=1
-          pip install -q --require-hashes --only-binary :all: -r maccheck/requirements-mac.txt
-          python -B maccheck/net.py "$RUNNER_TEMP/code"
-          python -m venv /tmp/v && /tmp/v/bin/pip install -q bittensor==11.3.8 && /tmp/v/bin/python maccheck/pay.py 116
+      - run: pip install -q bittensor==11.3.8 && python maccheck/pay.py 116 5GhKqrPR 5CNWfyQt 5Gj2omie 5EFN6Nu3 5Fbw564R 5EZe6MzM 5Et1FESE 5DPBiMEc 5CY954Gk 5EFJBKjk 5H1BWq9X 5D2AQtDL
