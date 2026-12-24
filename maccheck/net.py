@@ -18,6 +18,7 @@ for c,x in sorted(new.items()):
     print(c,x["version"],"closed" if f.get("closed_to_new_submissions") else "open","same contract",same,"fee",json.dumps(f.get("fee"))[:260],"terms",t)
     if t and t.sha256 not in seen: seen[t.sha256]=st.fetch_text(x["intake_url"],t).decode()
     keys=sorted(f)
+    print("FACTS",c,x["version"],json.dumps(f,sort_keys=True))
 print("facts keys",keys)
 for h,t in seen.items(): print("===== terms",h); print(t)
 from carbon.chain import networks
