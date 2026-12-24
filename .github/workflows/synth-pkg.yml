@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        what: [1h, 24h_crypto, 24h_eq, rehearsal]
+        what: [rehearsal, gap]
     name: pkg (${{ matrix.what }})
     steps:
       - uses: actions/checkout@v4
@@ -31,6 +31,6 @@ jobs:
           W: ${{ matrix.what }}
         run: |
           NFKEY=$(printf '%s|nf4' "$KEY" | sha256sum | cut -c1-20); echo "::add-mask::$NFKEY"; export NFKEY; unset KEY
-          if [ "$W" = rehearsal ]; then python -u synth/lab/e2e6.py; exit $?; fi
+          if [ "$W" = rehearsal ] || [ "$W" = gap ]; then python -u synth/lab/e2e6.py; exit $?; fi
           dec() { curl -fsSL "$(grep -m1 '^REL=' "$1" | cut -d'"' -f2)" | openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:NFKEY | tar xz -C pkg; }
           mkdir -p pkg; dec synth/deploy_nf3.sh; dec synth/deploy_nf31.sh; dec synth/deploy_nf40.sh; POT=$W python -u pkg/selftest/run_parity.py

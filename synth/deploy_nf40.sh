@@ -41,17 +41,16 @@ trap restore ERR
 echo "== 4/7 install"
 cp "$TMP/up/nf3/"*.py "$D/nf3/"; cp -r "$TMP/up/nf3/models/." "$D/nf3/models/"; rm -rf "$D/nf3/__pycache__"
 
-echo "== 5/7 prepare the new part (up to two minutes)"
+echo "== 5/7 prepare the new part (one to ten minutes: after a pause the first new value can only be used once it is six minutes old)"
 PYTHONPATH=. nice -n 19 $PY -u - <<'PY'
 import sys, time, push_miner as P
 from synth.miner import live_sim as S
 try: S._nf3_paths("BTC", P.iso(int(time.time() // 60 * 60)), 60, 3600)
 except Exception as e: print(f"first try: {e!r}"[:200])
-import importlib; N = importlib.import_module("nf3.live"); ok = False
-for k in range(6):
-    q, t = N.ready(); print(f"try {k + 1}: {t}", flush=True); ok = q >= .35                      # what is missing counts as "no correction" and fills up by itself
-    if ok: break
-    time.sleep(10)
+import importlib; N = importlib.import_module("nf3.live"); t0 = time.time(); q, t = N.ready(); print(f"first look: {t}", flush=True); ok = q >= .35; m = 0; N.G.OUT.start()
+while not ok and time.time() - t0 < 960:                                                       # no further downloads here: the background task fetches every five minutes
+    time.sleep(15); F = N.G.OUT.market(int(time.time() // 60 * 60)); n = sum(v == v for v in F.values()); ok = n / len(F) >= .35
+    if ok or time.time() - t0 >= 60 * (m + 1): m = int((time.time() - t0) // 60); print(f"{'ready' if ok else 'waiting'} after {time.time() - t0:.0f}s: {n} of {len(F)} values present", flush=True)
 print("NEW PART OK" if ok else "NEW PART NOT READY"); sys.exit(0 if ok else 1)
 PY
 

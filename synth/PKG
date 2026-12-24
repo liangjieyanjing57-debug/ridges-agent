@@ -2,3 +2,4 @@ version 4, test 2
 version 4, test 3 (calendar of the futures)
 version 4, test 4 (file of 12/22 fetched by the package itself, step state to 12/22)
 version 4, test 5 (tables of 12/24)
+version 4, test 6 (install after a pause; corrected waiting step)
