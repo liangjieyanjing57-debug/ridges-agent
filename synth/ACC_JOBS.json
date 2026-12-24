@@ -16,7 +16,7 @@
   "env": {
    "POT": "24h_eq",
    "SCRIPT": "pubdata.py",
-   "DAYS_S": "6"
+   "DAYS_S": "7"
   }
  }
 ]
