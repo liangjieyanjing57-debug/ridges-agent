@@ -18,3 +18,4 @@ jobs:
           mkdir -p "$RUNNER_TEMP/code" && curl -sfL --retry 4 https://codeload.github.com/carbonphysicsai/Carbon/tar.gz/f07d0dd1fa354ed1c7517092af6a3fdfcb5634ab | tar xz -C "$RUNNER_TEMP/code" --strip-components=1
           pip install -q --require-hashes --only-binary :all: -r maccheck/requirements-mac.txt
           python -B maccheck/net.py "$RUNNER_TEMP/code"
+          python -m venv /tmp/v && /tmp/v/bin/pip install -q bittensor==11.3.8 && /tmp/v/bin/python maccheck/pay.py 116
