@@ -5,9 +5,9 @@
 # new part, builds all 18 forecasts, measures the busiest minute of the hour, sends one real test round, restarts synth-push.
 # If any check fails, the previous files are put back and the service is not restarted. SN11 is not touched.
 set -euo pipefail
-REL="https://raw.githubusercontent.com/liangjieyanjing57-debug/ridges-agent/69a08df3299151c1cc444edcdb96aac3942c623a/nf40.enc"
-SHA="c7149e434dead9494f7a88e74b5a2bcaa398785e4c659c29d83069fb02ffde3e"
-TAR="3547e600e4c58f66d39f85c93011a03209bcb39a02d40711062e6f94064054ea"
+REL="https://raw.githubusercontent.com/liangjieyanjing57-debug/ridges-agent/ae3ad0abb8cf8b81d453ceda92cd37fe4def8a83/nf40.enc"
+SHA="87f50b169ddee1956726ab6fe29438228b2e6a9ab78864fce79d6a2568f851b0"
+TAR="47d02f6f88289c8e90dba26fdeca3c986fd722a6ee0673513883c356559fdba0"
 [ -n "${NFKEY:-}" ] || { echo "NFKEY is missing - please copy the WHOLE command from the chat. Nothing changed."; exit 1; }
 export PATH="$HOME/.local/bin:$PATH"
 cd "$HOME/synth-subnet"
