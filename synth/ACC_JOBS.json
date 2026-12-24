@@ -1,12 +1,22 @@
 [
  {
-  "name": "hlall",
+  "name": "outdata",
   "micro": "0",
   "torch": "0",
   "env": {
    "POT": "1h",
-   "SCRIPT": "hlall.py",
-   "FROM": "2026-09-15"
+   "SCRIPT": "outdata.py",
+   "FROM": "2026-12-10"
+  }
+ },
+ {
+  "name": "pubdata",
+  "micro": "0",
+  "torch": "0",
+  "env": {
+   "POT": "24h_eq",
+   "SCRIPT": "pubdata.py",
+   "DAYS_S": "7"
   }
  }
 ]
