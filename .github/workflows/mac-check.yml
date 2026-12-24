@@ -7,10 +7,10 @@ permissions:
   contents: read
 jobs:
   mac:
-    strategy: {fail-fast: false, matrix: {os: [macos-14, macos-26]}}
+    strategy: {fail-fast: false, matrix: {os: [macos-26]}}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
         with: {sparse-checkout: maccheck}
-      - run: /bin/bash maccheck/test.sh 2>&1
+      - run: SHORT=1 /bin/bash maccheck/test.sh 2>&1

@@ -14,7 +14,7 @@ for c,x in sorted(new.items()):
     except Exception as e: print(c,x["version"],"ERR",type(e).__name__,str(e)[:120]); continue
     t=st.required(f)
     try: same=registered(c,x["version"]).digest in [k.get("digest") for k in f.get("served_contracts",[])]
-    except LookupError: same=None
+    except (LookupError,ImportError) as e: same=type(e).__name__
     print(c,x["version"],"closed" if f.get("closed_to_new_submissions") else "open","same contract",same,"fee",json.dumps(f.get("fee"))[:260],"terms",t)
     if t and t.sha256 not in seen: seen[t.sha256]=st.fetch_text(x["intake_url"],t).decode()
     keys=sorted(f)
