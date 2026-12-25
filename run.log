@@ -1,0 +1,15 @@
+window 133906669 146249187 1796821200 1798186692
+  smaller 3085629 {'jsonrpc': '2.0', 'id': 1, 'error': {'code': -32602, 'message': 'query spans 12342519 blocks (133906669 to 146249187), but only 10000000 are allowed for this r
+  smaller 771407 {'jsonrpc': '2.0', 'id': 1, 'error': {'code': -32000, 'message': 'logs matched by query exceeds limit of 10000'}}
+  smaller 36562297 {'jsonrpc': '2.0', 'id': 1, 'error': {'code': -32602, 'message': 'query spans 146249188 blocks (0 to 146249187), but only 10000000 are allowed for this request;
+  smaller 9140574 {'jsonrpc': '2.0', 'id': 1, 'error': {'code': -32602, 'message': 'query spans 36562297 blocks (0 to 36562296), but only 10000000 are allowed for this request; n
+  smaller 3884743 {'jsonrpc': '2.0', 'id': 1, 'error': {'code': -32602, 'message': 'query spans 15538975 blocks (9140574 to 24679548), but only 10000000 are allowed for this requ
+  smaller 2806726 {'jsonrpc': '2.0', 'id': 1, 'error': {'code': -32602, 'message': 'query spans 11226907 blocks (19629380 to 30856286), but only 10000000 are allowed for this req
+  smaller 3447360 {'jsonrpc': '2.0', 'id': 1, 'error': {'code': -32602, 'message': 'query spans 13789442 blocks (35318977 to 49108418), but only 10000000 are allowed for this req
+    20 requests, rows 0 step 5860512 86 s
+  smaller 4234219 {'jsonrpc': '2.0', 'id': 1, 'error': {'code': -32602, 'message': 'query spans 16936879 blocks (54589719 to 71526597), but only 10000000 are allowed for this req
+  smaller 3059223 {'jsonrpc': '2.0', 'id': 1, 'error': {'code': -32602, 'message': 'query spans 12236892 blocks (66022110 to 78259001), but only 10000000 are allowed for this req
+  smaller 3757490 {'jsonrpc': '2.0', 'id': 1, 'error': {'code': -32602, 'message': 'query spans 15029961 blocks (83123166 to 98153126), but only 10000000 are allowed for this req
+  smaller 2714786 {'jsonrpc': '2.0', 'id': 1, 'error': {'code': -32602, 'message': 'query spans 10859146 blocks (93268389 to 104127534), but only 10000000 are allowed for this re
+  smaller 1961432 {'jsonrpc': '2.0', 'id': 1, 'error': {'code': -32000, 'message': 'logs matched by query exceeds limit of 10000'}}
+GOOGL swaps 48322 liquidity changes 48911
