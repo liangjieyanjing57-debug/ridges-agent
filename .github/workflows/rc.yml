@@ -1,0 +1,27 @@
+# Public market data only (no keys, read only). Triggered by editing rc/RUN: first line = script and arguments, second line = branch for the result.
+name: rc
+on:
+  push:
+    branches: [main]
+    paths: [rc/RUN]
+permissions:
+  contents: write
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: rc
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q numpy pandas pyarrow && set -o pipefail && mkdir -p pub && python -u rc/$(sed -n 1p rc/RUN) 2>&1 | tee pub/run.log
+      - if: always()
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          BR=$(sed -n 2p rc/RUN); cd pub; git init -q -b "$BR"; git config user.email "actions@github.com"; git config user.name "lab"
+          git add -A && git commit -qm "public data $BR"; git push -qf "https://x-access-token:${TOKEN}@github.com/${{ github.repository }}" "$BR"
