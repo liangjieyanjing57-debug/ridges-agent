@@ -1,0 +1,72 @@
+[
+{
+"n": "GOOGL",
+"id": "0x6d0f67069596c7ef9d1ce6981c1b6dbcd9a91b0c5393aebe9dd07c35e412df30",
+"c": [
+"0x76d73f74225eec9401be8f7effaf3beb8a24f71102fe6cbed0ebbd40b36f7584"
+]
+},
+{
+"n": "TSLA",
+"id": "0x3ea70ce0b34473692549f97e630a1d82dc05cea94fa55f81b50f10c8c6d8186f",
+"c": [
+"0xa868e069bcbb4256609a6b69c5247b003dc37ea23be95adefc3598e1715da597"
+]
+},
+{
+"n": "NVDA",
+"id": "0xda14bf8a87711e1f30dbe620f2df3fdf371f7503f1a72202d15631f657651ec0",
+"c": [
+"0x1e20c9e42aa7945eb30f062682e188da10fb4d8da7907ad571421f8893bc0c8e"
+]
+},
+{
+"n": "AMD",
+"id": "0xe6e17efdbdd916526293cf1b509171be4ffb04f47c4a5fe1a7367acdaa6ffd82",
+"c": [
+"0x2e786f99bb49035a39737a02f17493cb6c872c92f1f9af1abb7b58922c0a1431"
+]
+},
+{
+"n": "AAPL",
+"id": "0xeab0adac76db99a233ed077ca6be7a3f708baee6f98b17df69f7e1a07d1dc2e4",
+"c": [
+"0xaa6be5e5b36a5b954d8032a355c9d85aec3a39ec12c9bedb02ed68e7dda07a44"
+]
+},
+{
+"n": "PLTR",
+"id": "0xb8d9b6b622bb03dd06d95790553f327710a73d85d845a59fa9e652638ca96ae6",
+"c": [
+"0xeced54893a4b122d07961942c7db58f0ffd3d961c257835d27973e6aac35f2bc"
+]
+},
+{
+"n": "HIMS",
+"id": "0x67983c0d78cea3a8b4a5cc283feeeefd278a8ae5c6504b983b0c72bde13d1c0c",
+"c": [
+"0x313fc5e89545588968514c6edaa1daa323b7ee105aabba88173e8c211ff77765"
+]
+},
+{
+"n": "META",
+"id": "0x8dc0387af606d84be8e4c2fc1da7bdc6d467337e9f3e075113f968922a190847",
+"c": [
+"0xb95c8a61c9a2fed980abf02d88cefb233acfd70dda413bf4e78af22062fe62a4"
+]
+},
+{
+"n": "QQQ",
+"id": "0x8493982435e4273028008cd181c84c0d6a548f96792fdb5acddcbb6a8c82d305",
+"c": [
+"0x5f5c8400da1eeb5d047cebe679065d990e182abfdb9c7b810e272396dc216877"
+]
+},
+{
+"n": "MSFT",
+"id": "0x18074ca08154f613c70444ef22793ff1875e9bdc92bab25a5ee0f39107c77258",
+"c": [
+"0x3a679ce50adbb9ebd92c42dcda783e951a6520816f107330711d8799c897d76c"
+]
+}
+]
