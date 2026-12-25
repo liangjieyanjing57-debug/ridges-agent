@@ -1,2 +1,2 @@
-fetch.py
-rc-data
+fetch1.py GOOGL
+rc-googl
