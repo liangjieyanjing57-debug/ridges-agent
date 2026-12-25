@@ -1,0 +1,27 @@
+# Public list only (no keys, read only). Result branch: rc-list
+name: rc-list
+on:
+  push:
+    branches: [main]
+    paths: [rc/LIST]
+  schedule:
+    - cron: "17 10 5,6 1 *"
+    - cron: "41 13 7 1 *"
+permissions:
+  contents: write
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: rc
+          persist-credentials: false
+      - run: set -o pipefail && mkdir -p pub && python3 -u rc/camp.py 2>&1 | tee pub/run.log
+      - if: always()
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cd pub; git init -q -b rc-list; git config user.email "actions@github.com"; git config user.name "lab"
+          git add -A && git commit -qm "public list"; git push -qf "https://x-access-token:${TOKEN}@github.com/${{ github.repository }}" rc-list

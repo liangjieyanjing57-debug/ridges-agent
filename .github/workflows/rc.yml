@@ -6,6 +6,9 @@ on:
     paths: [rc/RUN]
   schedule:
     - cron: "12 8 29 12 *"
+    - cron: "26 9 29 12 *"
+    - cron: "12 8 1 1 *"
+    - cron: "26 9 1 1 *"
 permissions:
   contents: write
 jobs:
