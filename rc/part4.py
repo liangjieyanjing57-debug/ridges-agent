@@ -38,4 +38,4 @@ f=pd.concat([sw(logs([SW,i],300000)) for i in REF]).sort_values(["block","li"]);
 NM={p["id"].lower():k for k,p in P.items()}; r=[]
 for l in logs([ML,list(NM)],150000): w=W(l["data"]); r.append((NM[l["topics"][1].lower()],int(l["blockNumber"],16),int(l["logIndex"],16),I(w[0]),I(w[1]),str(I(w[2]))))
 pd.DataFrame(r,columns=["pool","block","li","lo","hi","dL"]).to_parquet("pub/ml.parquet"); print("changes",len(r),N,round(time.time()-ST),flush=True)
-g=np.unique(np.r_[np.arange(s,e,40000),e]); pd.DataFrame(dict(block=g,t=[bt(int(x)) for x in g])).to_parquet("pub/blocks.parquet"); print("clock",len(g),N,round(time.time()-ST))
+g=np.unique(np.r_[np.arange(s,e,15000),e]); pd.DataFrame(dict(block=g,t=[bt(int(x)) for x in g])).to_parquet("pub/blocks.parquet"); print("clock",len(g),N,round(time.time()-ST))
