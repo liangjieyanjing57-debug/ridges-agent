@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
     paths: [rc/RUN]
+  schedule:
+    - cron: "12 8 29 12 *"
 permissions:
   contents: write
 jobs:
