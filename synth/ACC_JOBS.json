@@ -1,12 +1,24 @@
 [
  {
-  "name": "hist1m",
+  "name": "outdata",
+  "micro": "0",
+  "torch": "0",
+  "env": {
+   "POT": "1h",
+   "SCRIPT": "outdata.py",
+   "FROM": "2026-12-10"
+  }
+ },
+ {
+  "name": "pubdata",
   "micro": "0",
   "torch": "0",
   "env": {
    "POT": "24h_eq",
-   "SCRIPT": "hist1m.py",
-   "LAST_DAY": "2026-12-25"
+   "SCRIPT": "pubdata.py",
+   "DAYS_S": "7"
   }
  }
 ]
+
+
