@@ -6,7 +6,8 @@
   "env": {
    "POT": "1h",
    "SCRIPT": "outdata.py",
-   "FROM": "2026-12-10"
+   "FROM": "2026-12-10",
+   "NOTE": "1226-2030"
   }
  },
  {
@@ -16,9 +17,8 @@
   "env": {
    "POT": "24h_eq",
    "SCRIPT": "pubdata.py",
-   "DAYS_S": "7"
+   "DAYS_S": "7",
+   "NOTE": "1226-2030"
   }
  }
 ]
-
-
